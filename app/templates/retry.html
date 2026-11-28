@@ -31,7 +31,7 @@
   {% for r in items %}
     <tr>
       <td>{{ r.id }}</td>
-      <td><a class="strong" href="{{ url_for('views.shipment_detail', ref=r.payload.shipment_ref) }}">№{{ r.payload.shipment_ref }}</a></td>
+      <td><a class="strong" href="{{ url_for('views.shipment_detail', ref=r.payload.shipment_ref) }}">{{ r.payload.shipment_ref }}</a></td>
       <td>{{ STATUS_LABELS.get(r.payload.status, r.payload.status) }} at {{ r.payload.depot }}</td>
       <td>{{ r.payload.event_time.replace('T', ' ') }}</td>
       <td>{{ r.attempts }} / {{ max_attempts }}</td>

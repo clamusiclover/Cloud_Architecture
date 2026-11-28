@@ -5,7 +5,7 @@
 <div class="page-head">
   <div>
     <p class="sub"><a href="{{ url_for('views.shipments') }}">Shipments</a> / {{ s.shipment_ref }}</p>
-    <h1 style="display:flex;align-items:center;gap:14px">№{{ s.shipment_ref }} {{ status_pill(s.current_status) }}</h1>
+    <h1 style="display:flex;align-items:center;gap:14px">{{ s.shipment_ref }} {{ status_pill(s.current_status) }}</h1>
   </div>
   <div style="display:flex;gap:10px">
     <a class="btn btn-light" href="{{ url_for('views.shipment_edit', ref=s.shipment_ref) }}">{{ icon('edit') }} Edit</a>

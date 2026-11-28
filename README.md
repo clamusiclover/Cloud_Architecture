@@ -116,7 +116,8 @@ sample_data/    depot_A_batch.csv with deliberate bad rows
 sql/            schema.sql (MySQL 8 reference DDL)
 deploy/         user-data.sh for EC2
 tests/          pytest functional tests (A3 test evidence)
-docs/           screenshots
+docs/           TEAM_PLAN.md, diagrams/ (draw.io: A1, A2, A3), screenshots/
+.devcontainer/  GitHub Codespaces setup
 ```
 
 ## Ownership (team plan)
@@ -127,12 +128,16 @@ docs/           screenshots
 | Member 2 – App & Data | `app/` (models, views, api, templates), `sql/`, functional tests |
 | Member 3 – Event Processing & Ops | `app/services.py` import + retry logic, `scripts/depot_simulator.py`, CloudWatch, later SQS/Lambda |
 
-## Push to GitHub
+## Working with the repo
+
+The code lives at [github.com/clamusiclover/Cloud_Architecture](https://github.com/clamusiclover/Cloud_Architecture).
 
 ```bash
-# create an EMPTY private repo on github.com first (no README), then:
-git remote add origin https://github.com/<you>/logistics-tracker.git
-git push -u origin main
+git clone https://github.com/clamusiclover/Cloud_Architecture.git
+cd Cloud_Architecture
+git checkout -b m3-sqs-worker        # one branch per member, e.g. m1-network, m2-app
+# ...work, commit...
+git push -u origin m3-sqs-worker     # then open a pull request into main
 ```
 
-Then add your teammates under Settings → Collaborators.
+A teammate checks each pull request before it is merged into `main` (see the conventions in [docs/TEAM_PLAN.md](docs/TEAM_PLAN.md)). The repo owner adds teammates under Settings → Collaborators.

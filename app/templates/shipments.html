@@ -70,7 +70,7 @@
   {% for s in items %}
     <tr>
       <td><input type="checkbox" aria-label="Select {{ s.shipment_ref }}"></td>
-      <td><a class="strong" href="{{ url_for('views.shipment_detail', ref=s.shipment_ref) }}">№{{ s.shipment_ref }}</a></td>
+      <td><a class="strong" href="{{ url_for('views.shipment_detail', ref=s.shipment_ref) }}">{{ s.shipment_ref }}</a></td>
       <td><div class="strong">{{ s.customer_name }}</div><div class="muted">{{ s.customer_phone or '—' }}</div></td>
       <td>{{ s.category }}</td>
       <td>{{ '%.1f'|format(s.weight_kg) }} kg</td>

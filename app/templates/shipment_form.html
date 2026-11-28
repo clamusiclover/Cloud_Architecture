@@ -4,7 +4,7 @@
 {% block content %}
 <div class="page-head">
   <div>
-    <h1>{{ 'Edit №' ~ shipment.shipment_ref if shipment else 'New shipment' }}</h1>
+    <h1>{{ 'Edit ' ~ shipment.shipment_ref if shipment else 'New shipment' }}</h1>
     <p class="sub">{{ 'Status changes are made by recording a milestone, not here.' if shipment else 'A shipment number is generated and the first milestone (Created) is recorded automatically.' }}</p>
   </div>
 </div>
