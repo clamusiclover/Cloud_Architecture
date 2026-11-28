@@ -10,6 +10,26 @@ All data is **synthetic**.
 
 ![Dashboard](docs/screenshots/dashboard.png)
 
+**Team:** start with [docs/TEAM_PLAN.md](docs/TEAM_PLAN.md), which covers the plan, who does what and how to brief your own Claude. The draw.io diagrams are in [docs/diagrams/](docs/diagrams/).
+
+## See the UI
+
+| Way | Effort | When to use |
+| --- | --- | --- |
+| **Screenshots** in [docs/screenshots/](docs/screenshots/) | None | Quick look |
+| **GitHub Codespaces** (runs in your browser) | 1 click, ~2 min first start | Clicking around without installing anything |
+| **Run locally** (next section) | Python 3.10+ | Day-to-day development |
+
+To use Codespaces:
+
+1. On the repo page click **Code → Codespaces → Create codespace on main**.
+2. It installs everything, loads the demo data and starts the app.
+3. A browser tab opens with the UI. If it doesn't, open the **Ports** tab and click the globe icon next to port 5000.
+
+Personal GitHub accounts get a free monthly Codespaces allowance. Stop the codespace when you're done (Code → Codespaces → ⋯ → Stop).
+
+Each running copy (your laptop, your codespace) has its **own** demo database, so changes one person makes don't appear for the others. A shared live version comes later, when the app is deployed in the Learner Lab demo account behind the ALB.
+
 ## Features
 
 | Page | What it does | A3 evidence |

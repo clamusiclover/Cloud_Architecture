@@ -1,0 +1,13 @@
+{
+  "name": "LogiTrack (CT141 Scenario 04)",
+  "image": "mcr.microsoft.com/devcontainers/python:3.12",
+  "postCreateCommand": "pip install -r requirements.txt && flask --app run seed",
+  "postAttachCommand": "flask --app run run --host 0.0.0.0 --port 5000",
+  "forwardPorts": [5000],
+  "portsAttributes": {
+    "5000": { "label": "LogiTrack UI", "onAutoForward": "openBrowser" }
+  },
+  "customizations": {
+    "vscode": { "extensions": ["ms-python.python", "hediet.vscode-drawio"] }
+  }
+}
