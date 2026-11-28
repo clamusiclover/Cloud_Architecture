@@ -1,0 +1,90 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon, status_pill with context %}
+{% block title %}{{ s.shipment_ref }}{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <p class="sub"><a href="{{ url_for('views.shipments') }}">Shipments</a> / {{ s.shipment_ref }}</p>
+    <h1 style="display:flex;align-items:center;gap:14px">№{{ s.shipment_ref }} {{ status_pill(s.current_status) }}</h1>
+  </div>
+  <div style="display:flex;gap:10px">
+    <a class="btn btn-light" href="{{ url_for('views.shipment_edit', ref=s.shipment_ref) }}">{{ icon('edit') }} Edit</a>
+    {% if s.can_delete %}
+    <form method="post" action="{{ url_for('views.shipment_delete', ref=s.shipment_ref) }}" onsubmit="return confirm('Delete {{ s.shipment_ref }}? This cannot be undone.')">
+      <button class="btn btn-danger" type="submit">{{ icon('trash') }} Delete</button></form>
+    {% endif %}
+  </div>
+</div>
+
+<section class="grid detail">
+  <div class="grid" style="gap:18px">
+    <div class="card">
+      <div class="card-head"><h2>Shipment details</h2></div>
+      <div class="info">
+        <div><div class="k">Customer</div><div class="v">{{ s.customer_name }}</div></div>
+        <div><div class="k">Phone</div><div class="v">{{ s.customer_phone or '—' }}</div></div>
+        <div><div class="k">Category</div><div class="v">{{ s.category }}</div></div>
+        <div><div class="k">Origin depot</div><div class="v">{{ s.origin_depot }}</div></div>
+        <div><div class="k">Destination</div><div class="v">{{ s.destination }}</div></div>
+        <div><div class="k">Weight</div><div class="v">{{ '%.1f'|format(s.weight_kg) }} kg</div></div>
+        <div><div class="k">Created</div><div class="v">{{ s.created_at.strftime('%d.%m.%Y %H:%M') }}</div></div>
+        <div><div class="k">Last update</div><div class="v">{{ s.updated_at.strftime('%d.%m.%Y %H:%M') }}</div></div>
+        <div><div class="k">Milestones</div><div class="v">{{ s.milestones|length }}</div></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><h2>Status history</h2><span class="hint">Newest first · every update is stored once (idempotency key)</span></div>
+      <ul class="timeline">
+        {% for m in s.milestones %}
+        <li>
+          <span class="node" style="background: {{ STATUS_COLORS[m.status] }}"></span>
+          <div><b>{{ STATUS_LABELS[m.status] }}</b> at {{ m.depot }}<span class="src">{{ m.source }}</span>
+            {% if m.note %}<div class="note">{{ m.note }}</div>{% endif %}</div>
+          <span class="when">{{ m.event_time.strftime('%d %b %Y, %H:%M') }}</span>
+        </li>
+        {% endfor %}
+      </ul>
+    </div>
+  </div>
+
+  <div class="grid" style="gap:18px">
+    <div class="card" id="record">
+      <div class="card-head"><h2>Record milestone</h2></div>
+      {% if s.next_statuses %}
+      <form method="post" action="{{ url_for('views.milestone_add', ref=s.shipment_ref) }}" class="grid" style="gap:14px">
+        <div class="field"><label for="status">New status</label>
+          <select class="input" id="status" name="status">
+            {% for st in s.next_statuses %}<option value="{{ st }}">{{ STATUS_LABELS[st] }}</option>{% endfor %}
+          </select></div>
+        <div class="field"><label for="depot">Depot</label>
+          <select class="input" id="depot" name="depot">
+            {% for d in DEPOTS %}<option {{ 'selected' if d == s.origin_depot }}>{{ d }}</option>{% endfor %}
+          </select></div>
+        <div class="field"><label for="event_time">Event time <span class="help">(blank = now)</span></label>
+          <input class="input" id="event_time" name="event_time" type="datetime-local" step="1"></div>
+        <div class="field"><label for="note">Note</label>
+          <textarea class="input" id="note" name="note" maxlength="255" placeholder="e.g. Loaded on truck TRK-07"></textarea></div>
+        <button class="btn btn-dark" type="submit">{{ icon('check') }} Save milestone</button>
+        <p class="help" style="margin:0">Allowed next: {{ s.next_statuses|map('replace', '_', ' ')|join(', ')|lower }}. Invalid transitions are rejected.</p>
+      </form>
+      {% else %}
+        <p class="sub">Delivered – no further milestones.</p>
+      {% endif %}
+    </div>
+
+    {% if pending %}
+    <div class="card">
+      <div class="card-head"><h2>Waiting in retry queue</h2></div>
+      {% for r in pending %}<p style="margin:0 0 8px">{{ r.payload.status }} at {{ r.payload.depot }} · attempt {{ r.attempts }}</p>{% endfor %}
+      <a class="link-btn" href="{{ url_for('views.retry_page') }}">Open retry queue →</a>
+    </div>
+    {% endif %}
+
+    <div class="card">
+      <div class="card-head"><h2>API</h2></div>
+      <div class="codebox">GET /api/shipments/{{ s.shipment_ref }}</div>
+    </div>
+  </div>
+</section>
+{% endblock %}

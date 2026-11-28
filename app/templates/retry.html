@@ -1,0 +1,56 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon with context %}
+{% block title %}Retry queue{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>Retry queue</h1>
+    <p class="sub">Updates that could not be written are parked here and replayed by the worker (fallback for SQS + DLQ).</p>
+  </div>
+  <form method="post" action="{{ url_for('views.retry_run') }}">
+    <button class="btn btn-dark" type="submit">{{ icon('retry') }} Run retry worker now</button>
+  </form>
+</div>
+
+<section class="grid status-cards">
+  <div class="scard c-yellow"><div class="band">Pending</div><div class="body"><span class="n">{{ counts.get('PENDING', 0) }}</span><span class="meta">waiting for next attempt</span></div></div>
+  <div class="scard c-green"><div class="band">Replayed</div><div class="body"><span class="n">{{ counts.get('DONE', 0) }}</span><span class="meta">written after retry</span></div></div>
+  <div class="scard c-orange"><div class="band">Failed (dead letter)</div><div class="body"><span class="n">{{ counts.get('FAILED', 0) }}</span><span class="meta">after {{ max_attempts }} attempts or invalid</span></div></div>
+  <div class="card switch-row" style="border-radius:18px">
+    <div><b>Failure injection</b><div class="help">Simulate a database outage for the recovery demo.</div></div>
+    <form method="post" action="{{ url_for('views.retry_outage') }}">
+      <input type="hidden" name="on" value="{{ '0' if outage else '1' }}">
+      <button class="btn btn-sm {{ 'btn-danger' if outage else 'btn-primary' }}" type="submit">{{ 'Turn OFF' if outage else 'Turn ON' }}</button>
+    </form>
+  </div>
+</section>
+
+<table class="table">
+  <thead><tr><th>#</th><th>Shipment</th><th>Update</th><th>Event time</th><th>Attempts</th><th>State</th><th>Last error</th></tr></thead>
+  <tbody>
+  {% for r in items %}
+    <tr>
+      <td>{{ r.id }}</td>
+      <td><a class="strong" href="{{ url_for('views.shipment_detail', ref=r.payload.shipment_ref) }}">№{{ r.payload.shipment_ref }}</a></td>
+      <td>{{ STATUS_LABELS.get(r.payload.status, r.payload.status) }} at {{ r.payload.depot }}</td>
+      <td>{{ r.payload.event_time.replace('T', ' ') }}</td>
+      <td>{{ r.attempts }} / {{ max_attempts }}</td>
+      <td><span class="status state-{{ r.state }}">{{ r.state|capitalize }}</span></td>
+      <td class="muted" style="font-size:12px">{{ r.last_error or '—' }}</td>
+    </tr>
+  {% else %}
+    <tr><td colspan="7" class="empty">The queue is empty. Turn on failure injection and record a milestone to see it work.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+
+<div class="card" style="margin-top:18px">
+  <div class="card-head"><h2>Demo script</h2></div>
+  <ol style="margin:0;padding-left:18px;line-height:1.9">
+    <li>Turn failure injection <b>ON</b>.</li>
+    <li>Record a milestone on any shipment → it lands here as <i>Pending</i> (API returns 202).</li>
+    <li>Turn failure injection <b>OFF</b> (database "recovered").</li>
+    <li>Run the retry worker (or wait for cron: <code>flask retry-worker</code>) → the item becomes <i>Replayed</i>; the history shows it once, with source <i>retry</i>.</li>
+  </ol>
+</div>
+{% endblock %}

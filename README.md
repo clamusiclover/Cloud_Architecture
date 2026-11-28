@@ -1,0 +1,118 @@
+# LogiTrack – Shipment Tracking Prototype
+
+CT141-3-3 Cloud Architecture · **Scenario 04: Regional Logistics and Shipment Tracking** · A3 proof of concept.
+
+The app is a Flask web app plus JSON API covering the A3 workflow:
+
+> depot imports a shipment batch → operator records a dispatch/arrival milestone → customer-service user retrieves the latest status and history.
+
+All data is **synthetic**.
+
+![Dashboard](docs/screenshots/dashboard.png)
+
+## Features
+
+| Page | What it does | A3 evidence |
+| --- | --- | --- |
+| Dashboard `/` | KPIs (total, in transit, delivered, rejected rows), status updates per day, shipments by status | Overview for the demo |
+| Shipments `/shipments` | Search, filter (status, category, depot), sort, paginate, export CSV | **Read** |
+| New / Edit `/shipments/new`, `/shipments/<ref>/edit` | Create a shipment (auto number, first milestone) and edit its details | **Create / Update** |
+| Detail `/shipments/<ref>` | Full status history, plus a form to record the next milestone (only valid transitions offered) | **Status transition + history** |
+| Delete | Allowed only while a shipment is still `CREATED`, so the audit trail is kept | **Delete** (restricted) |
+| Import `/import` | Upload a depot CSV. Rows are validated; bad rows are rejected with a reason | **CSV import + validation** |
+| Retry queue `/retry` | Failure injection switch, `retry_queue` table, worker replays with backoff, dead-letter after 5 attempts | **Controlled retry/recovery test** |
+| `/health` | Database check used by the ALB target group | HA demo |
+
+**Business rules**
+
+- Status flow: `CREATED → DISPATCHED → IN_TRANSIT → ARRIVED → DELIVERED`. Shipments can also go `DISPATCHED → ARRIVED`, and `ARRIVED → DISPATCHED` when sent onward. Any other transition is rejected (HTTP 409).
+- Every update has an idempotency key (`shipment_ref:status:event_time`). Replays and duplicate rows are stored once.
+
+**JSON API**
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| GET | `/api/shipments?status=` | List shipments |
+| GET | `/api/shipments/<ref>` | Latest status + history |
+| POST | `/api/shipments` | Create a shipment |
+| POST | `/api/milestones` | Returns 201 recorded · 200 duplicate · 202 queued for retry · 400/409 invalid |
+
+## Run locally (no AWS, zero cost)
+
+```bash
+python3 -m venv .venv && source .venv/bin/activate     # Windows: .venv\Scripts\activate
+pip install -r requirements.txt
+flask --app run seed                                  # 60 synthetic shipments (SQLite in instance/)
+flask --app run run --debug                           # http://127.0.0.1:5000
+pytest -v                                             # 10 functional tests (TC01–TC10)
+```
+
+Try it:
+
+1. Import `sample_data/depot_A_batch.csv` on the Import page. It has 28 rows: 21 are accepted and 7 are deliberately bad.
+2. Open a shipment and record a milestone.
+3. On the Retry page:
+    - turn the outage ON
+    - record a milestone (it gets queued)
+    - turn the outage OFF
+    - click **Run retry worker now**
+
+Generate more test data, or a dispatch-period burst:
+
+```bash
+python scripts/depot_simulator.py csv --rows 40 --bad 7 --out depot_B_batch.csv --depot DEP-B --start-ref 700
+python scripts/depot_simulator.py burst --url http://127.0.0.1:5000 --count 250    # 500 requests
+```
+
+Run the retry worker from the command line (on EC2 it runs from cron every minute):
+
+```bash
+flask --app run retry-worker          # once
+flask --app run retry-worker --loop   # every 60 s
+```
+
+## Deploy in the Learner Lab (later, to save budget)
+
+1. Create RDS MySQL 8: `db.t3.micro`, Free Tier template, gp2 20 GB, single-AZ, initial database name `logistics`, security group `sg-db` (3306 from `sg-app`). The tables are created automatically on first start; `sql/schema.sql` is the reference DDL.
+2. Zip this repo and upload it to S3:
+    ```bash
+    aws s3 cp logistics-tracker.zip s3://logistics-poc-imports/app/
+    ```
+3. Launch template:
+    - Amazon Linux 2023, t3.micro
+    - instance profile **LabRole**
+    - security group `sg-app`
+    - user data: `deploy/user-data.sh`, after setting `DATABASE_URL` and the bucket name
+4. Put the instances behind the ALB (health check path `/health`) and an Auto Scaling group (min 2, max 3).
+
+**Before you leave:** stop or delete everything after each session. The team doc has the full cleanup checklist.
+
+## Project layout
+
+```
+app/            Flask app (models, services = business rules, views, api, templates, static)
+scripts/        seed.py (synthetic data), depot_simulator.py (CSV + burst generator)
+sample_data/    depot_A_batch.csv with deliberate bad rows
+sql/            schema.sql (MySQL 8 reference DDL)
+deploy/         user-data.sh for EC2
+tests/          pytest functional tests (A3 test evidence)
+docs/           screenshots
+```
+
+## Ownership (team plan)
+
+| Member | Owns |
+| --- | --- |
+| Member 1 – Network & Security | `deploy/`, VPC/ALB/ASG setup, security groups |
+| Member 2 – App & Data | `app/` (models, views, api, templates), `sql/`, functional tests |
+| Member 3 – Event Processing & Ops | `app/services.py` import + retry logic, `scripts/depot_simulator.py`, CloudWatch, later SQS/Lambda |
+
+## Push to GitHub
+
+```bash
+# create an EMPTY private repo on github.com first (no README), then:
+git remote add origin https://github.com/<you>/logistics-tracker.git
+git push -u origin main
+```
+
+Then add your teammates under Settings → Collaborators.

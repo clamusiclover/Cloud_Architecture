@@ -1,0 +1,42 @@
+"""Shipment tracking prototype for CT141 Scenario 04 (Regional Logistics).
+
+Runs locally on SQLite by default and on Amazon RDS MySQL in the Learner Lab
+by setting DATABASE_URL (see .env.example).
+"""
+import os
+
+from flask import Flask
+
+from .models import db
+
+
+def create_app(test_config=None):
+    app = Flask(__name__)
+    app.config.update(
+        SECRET_KEY=os.environ.get("SECRET_KEY", "dev-only-change-me"),
+        SQLALCHEMY_DATABASE_URI=os.environ.get(
+            "DATABASE_URL", "sqlite:///" + os.path.join(app.instance_path, "logistics.db")
+        ),
+        SQLALCHEMY_ENGINE_OPTIONS={"pool_pre_ping": True},
+        MAX_CONTENT_LENGTH=2 * 1024 * 1024,  # 2 MB CSV uploads
+        SIMULATE_OUTAGE=False,
+        RETRY_MAX_ATTEMPTS=5,
+        DEPOTS=["DEP-A", "DEP-B", "DEP-C", "HQ-CENTRAL"],
+        CATEGORIES=["Parcel", "Pallet", "Container", "Cold chain", "Bulky"],
+    )
+    if test_config:
+        app.config.update(test_config)
+
+    os.makedirs(app.instance_path, exist_ok=True)
+    db.init_app(app)
+
+    from . import api, cli, views
+
+    app.register_blueprint(views.bp)
+    app.register_blueprint(api.bp)
+    cli.register(app)
+
+    with app.app_context():
+        db.create_all()
+
+    return app

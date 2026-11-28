@@ -1,0 +1,264 @@
+"""Business rules: status transitions, idempotent milestone writes, CSV import, retry queue."""
+import csv
+import io
+import re
+from datetime import datetime, timedelta
+from decimal import Decimal, InvalidOperation
+
+from flask import current_app
+
+from .models import (STATUSES, TRANSITIONS, AppSetting, ImportBatch, Milestone, RejectedRow,
+                     RetryItem, Shipment, db, utcnow)
+
+REF_RE = re.compile(r"^SHP-\d{6}$")
+CSV_COLUMNS = ["shipment_ref", "customer_name", "origin_depot", "destination",
+               "category", "weight_kg", "status", "event_time"]
+
+
+class ValidationError(ValueError):
+    pass
+
+
+class TransitionError(ValueError):
+    pass
+
+
+class SimulatedOutage(RuntimeError):
+    """Raised when failure injection is switched on (retry/recovery demo)."""
+
+
+# ---------------------------------------------------------------- helpers
+def outage_enabled():
+    return current_app.config.get("SIMULATE_OUTAGE") or AppSetting.get("simulate_outage") == "on"
+
+
+def set_outage(on):
+    AppSetting.set("simulate_outage", "on" if on else "off")
+    db.session.commit()
+
+
+def parse_time(value):
+    value = (value or "").strip()
+    if not value:
+        raise ValidationError("event_time is empty")
+    for fmt in ("%Y-%m-%dT%H:%M:%S", "%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M", "%Y-%m-%d %H:%M"):
+        try:
+            return datetime.strptime(value, fmt)
+        except ValueError:
+            continue
+    raise ValidationError(f"event_time '{value}' is not ISO format (YYYY-MM-DDTHH:MM:SS)")
+
+
+def idempotency_key(ref, status, event_time):
+    return f"{ref}:{status}:{event_time.strftime('%Y%m%dT%H%M%S')}"
+
+
+def next_ref():
+    last = db.session.query(db.func.max(Shipment.shipment_ref)).scalar()
+    n = int(last.split("-")[1]) + 1 if last else 1
+    return f"SHP-{n:06d}"
+
+
+def validate_shipment_fields(data, partial=False):
+    """Return cleaned shipment fields or raise ValidationError."""
+    cfg = current_app.config
+    clean = {}
+    for field in ("customer_name", "origin_depot", "destination", "category", "weight_kg"):
+        value = (str(data.get(field) or "")).strip()
+        if not value:
+            if partial:
+                continue
+            raise ValidationError(f"{field} is required")
+        clean[field] = value
+    if "origin_depot" in clean and clean["origin_depot"] not in cfg["DEPOTS"]:
+        raise ValidationError(f"origin_depot must be one of {', '.join(cfg['DEPOTS'])}")
+    if "category" in clean and clean["category"] not in cfg["CATEGORIES"]:
+        raise ValidationError(f"category must be one of {', '.join(cfg['CATEGORIES'])}")
+    if "weight_kg" in clean:
+        try:
+            w = Decimal(clean["weight_kg"])
+        except InvalidOperation:
+            raise ValidationError("weight_kg must be a number")
+        if w <= 0 or w > 30000:
+            raise ValidationError("weight_kg must be between 0 and 30000")
+        clean["weight_kg"] = w
+    if data.get("customer_phone"):
+        clean["customer_phone"] = str(data["customer_phone"]).strip()[:30]
+    return clean
+
+
+# ---------------------------------------------------------------- CRUD
+def create_shipment(data, event_time=None, source="ui", ref=None):
+    clean = validate_shipment_fields(data)
+    ref = ref or next_ref()
+    if Shipment.query.filter_by(shipment_ref=ref).first():
+        raise ValidationError(f"{ref} already exists")
+    event_time = event_time or utcnow()
+    s = Shipment(shipment_ref=ref, current_status="CREATED", created_at=event_time, **clean)
+    db.session.add(s)
+    db.session.flush()
+    db.session.add(Milestone(
+        shipment_id=s.id, status="CREATED", depot=clean["origin_depot"], note="Shipment created",
+        event_time=event_time, source=source, idempotency_key=idempotency_key(ref, "CREATED", event_time),
+    ))
+    return s
+
+
+def update_shipment(shipment, data):
+    clean = validate_shipment_fields(data, partial=True)
+    for k, v in clean.items():
+        setattr(shipment, k, v)
+    return shipment
+
+
+def delete_shipment(shipment):
+    if not shipment.can_delete:
+        raise TransitionError("Only shipments still in CREATED status can be deleted")
+    db.session.delete(shipment)
+
+
+def record_milestone(shipment, status, depot, note=None, event_time=None, source="ui"):
+    """Apply a status change. Idempotent: the same (ref, status, time) is only stored once.
+
+    Returns (milestone, created_flag).
+    """
+    if outage_enabled():
+        raise SimulatedOutage("Database write failed (simulated outage)")
+    status = (status or "").strip().upper()
+    if status not in STATUSES:
+        raise ValidationError(f"Unknown status '{status}'")
+    if depot not in current_app.config["DEPOTS"]:
+        raise ValidationError(f"Unknown depot '{depot}'")
+    event_time = event_time or utcnow()
+    key = idempotency_key(shipment.shipment_ref, status, event_time)
+    existing = Milestone.query.filter_by(idempotency_key=key).first()
+    if existing:
+        return existing, False
+    if status not in TRANSITIONS[shipment.current_status]:
+        raise TransitionError(f"Cannot move {shipment.shipment_ref} from {shipment.current_status} to {status}")
+    m = Milestone(shipment_id=shipment.id, status=status, depot=depot, note=(note or None),
+                  event_time=event_time, source=source, idempotency_key=key)
+    db.session.add(m)
+    shipment.current_status = status
+    shipment.updated_at = utcnow()
+    return m, True
+
+
+def submit_milestone(ref, status, depot, note=None, event_time=None, source="ui"):
+    """Entry point used by the UI/API: on failure the update is parked in the retry queue."""
+    shipment = Shipment.query.filter_by(shipment_ref=ref).first()
+    if not shipment:
+        raise ValidationError(f"Shipment {ref} not found")
+    event_time = event_time or utcnow()
+    try:
+        m, created = record_milestone(shipment, status, depot, note, event_time, source)
+        db.session.commit()
+        return "recorded" if created else "duplicate"
+    except SimulatedOutage as exc:
+        db.session.rollback()
+        enqueue_retry({"shipment_ref": ref, "status": status, "depot": depot, "note": note,
+                       "event_time": event_time.isoformat(timespec="seconds"), "source": source}, str(exc))
+        return "queued"
+
+
+# ---------------------------------------------------------------- retry queue
+def enqueue_retry(payload, error):
+    db.session.add(RetryItem(payload=payload, last_error=error[:255]))
+    db.session.commit()
+
+
+def run_retry_worker(limit=50):
+    """Replay pending updates. Backoff 1, 2, 4, 8 min; after max attempts -> FAILED (like a DLQ)."""
+    max_attempts = current_app.config["RETRY_MAX_ATTEMPTS"]
+    now = utcnow()
+    items = (RetryItem.query.filter(RetryItem.state == "PENDING", RetryItem.next_attempt_at <= now)
+             .order_by(RetryItem.created_at).limit(limit).all())
+    stats = {"done": 0, "retrying": 0, "failed": 0}
+    for item in items:
+        p = item.payload
+        item.attempts += 1
+        try:
+            shipment = Shipment.query.filter_by(shipment_ref=p["shipment_ref"]).first()
+            if not shipment:
+                raise ValidationError("shipment no longer exists")
+            record_milestone(shipment, p["status"], p["depot"], p.get("note"),
+                             datetime.fromisoformat(p["event_time"]), source="retry")
+            item.state, item.last_error = "DONE", None
+            stats["done"] += 1
+        except (SimulatedOutage, ValidationError, TransitionError) as exc:
+            item.last_error = str(exc)[:255]
+            permanent = not isinstance(exc, SimulatedOutage)
+            if permanent or item.attempts >= max_attempts:
+                item.state = "FAILED"
+                stats["failed"] += 1
+            else:
+                item.next_attempt_at = now + timedelta(minutes=2 ** (item.attempts - 1))
+                stats["retrying"] += 1
+        db.session.commit()
+    return stats
+
+
+# ---------------------------------------------------------------- CSV import
+def import_csv(file_bytes, filename, depot):
+    """Validate a depot batch row by row. Valid rows are applied, bad rows are stored with a reason."""
+    batch = ImportBatch(filename=filename, depot=depot)
+    db.session.add(batch)
+    db.session.flush()
+    try:
+        text = file_bytes.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        raise ValidationError("File is not UTF-8 text")
+    reader = csv.DictReader(io.StringIO(text))
+    missing = [c for c in CSV_COLUMNS if c not in (reader.fieldnames or [])]
+    if missing:
+        raise ValidationError(f"Missing column(s): {', '.join(missing)}")
+
+    seen = set()
+    for i, row in enumerate(reader, start=2):  # row 1 = header
+        batch.total_rows += 1
+        raw = ",".join((row.get(c) or "") for c in CSV_COLUMNS)
+        try:
+            ref = (row.get("shipment_ref") or "").strip().upper()
+            if not REF_RE.match(ref):
+                raise ValidationError(f"shipment_ref '{ref}' must look like SHP-000123")
+            status = (row.get("status") or "").strip().upper()
+            if status not in STATUSES:
+                raise ValidationError(f"unknown status '{status}'")
+            event_time = parse_time(row.get("event_time"))
+            key = idempotency_key(ref, status, event_time)
+            if key in seen:
+                raise ValidationError("duplicate row in this file")
+            if Milestone.query.filter_by(idempotency_key=key).first():
+                raise ValidationError("duplicate: update already recorded")
+            seen.add(key)
+
+            # Check every rule before writing anything, so a bad row never leaves partial data.
+            shipment = Shipment.query.filter_by(shipment_ref=ref).first()
+            row_depot = (row.get("origin_depot") or "").strip() or depot
+            if shipment is None:
+                validate_shipment_fields(row)
+                if status not in ("CREATED", "DISPATCHED"):
+                    raise TransitionError(f"new shipment cannot start at {status}")
+            else:
+                if status == "CREATED":
+                    raise TransitionError("shipment already exists")
+                if status not in TRANSITIONS[shipment.current_status]:
+                    raise TransitionError(f"cannot move from {shipment.current_status} to {status}")
+            if row_depot not in current_app.config["DEPOTS"]:
+                raise ValidationError(f"unknown depot '{row_depot}'")
+            if outage_enabled():
+                raise SimulatedOutage("processing failed (simulated outage) - re-import later")
+
+            if shipment is None:
+                created_at = event_time if status == "CREATED" else event_time - timedelta(minutes=1)
+                shipment = create_shipment(row, event_time=created_at, source="import", ref=ref)
+            if status != "CREATED":
+                record_milestone(shipment, status, row_depot, f"Imported from {filename}",
+                                 event_time, source="import")
+            db.session.flush()
+            batch.accepted += 1
+        except (ValidationError, TransitionError, SimulatedOutage) as exc:
+            batch.rejected += 1
+            db.session.add(RejectedRow(batch_id=batch.id, row_number=i, raw=raw[:2000], reason=str(exc)[:255]))
+    db.session.commit()
+    return batch

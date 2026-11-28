@@ -1,0 +1,308 @@
+import csv
+import io
+import math
+from datetime import timedelta
+
+from flask import (Blueprint, Response, abort, current_app, flash, redirect, render_template,
+                   request, url_for)
+from sqlalchemy import func, or_
+
+from . import services
+from .models import (STATUSES, ImportBatch, Milestone, RejectedRow, RetryItem, Shipment, db,
+                     utcnow)
+
+bp = Blueprint("views", __name__)
+PAGE_SIZE = 10
+
+STATUS_LABELS = {
+    "CREATED": "Created", "DISPATCHED": "Dispatched", "IN_TRANSIT": "In transit",
+    "ARRIVED": "Arrived", "DELIVERED": "Delivered",
+}
+STATUS_COLORS = {
+    "CREATED": "#7C8CF8", "DISPATCHED": "#F2995E", "IN_TRANSIT": "#F6CD55",
+    "ARRIVED": "#F27B7B", "DELIVERED": "#5BD88A",
+}
+
+
+@bp.app_context_processor
+def inject_globals():
+    return {
+        "STATUS_LABELS": STATUS_LABELS, "STATUS_COLORS": STATUS_COLORS, "STATUSES": STATUSES,
+        "DEPOTS": current_app.config["DEPOTS"], "CATEGORIES": current_app.config["CATEGORIES"],
+        "today": utcnow(), "outage": services.outage_enabled(),
+        "pending_count": RetryItem.query.filter_by(state="PENDING").count(),
+    }
+
+
+def pct_change(cur, prev):
+    if prev == 0:
+        return 100.0 if cur else 0.0
+    return round((cur - prev) / prev * 100, 1)
+
+
+def get_shipment_or_404(ref):
+    s = Shipment.query.filter_by(shipment_ref=ref).first()
+    if not s:
+        abort(404)
+    return s
+
+
+# ------------------------------------------------------------------ dashboard
+@bp.route("/")
+def dashboard():
+    now = utcnow()
+    week, prev_week = now - timedelta(days=7), now - timedelta(days=14)
+
+    def count_since(q, col, start, end=None):
+        q = q.filter(col >= start)
+        return q.filter(col < end).count() if end else q.count()
+
+    by_status = dict(db.session.query(Shipment.current_status, func.count()).group_by(Shipment.current_status).all())
+    total = sum(by_status.values())
+    in_transit = by_status.get("DISPATCHED", 0) + by_status.get("IN_TRANSIT", 0)
+
+    new_cur = count_since(Shipment.query, Shipment.created_at, week)
+    new_prev = count_since(Shipment.query, Shipment.created_at, prev_week, week)
+    deliv_cur = count_since(Milestone.query.filter_by(status="DELIVERED"), Milestone.event_time, week)
+    deliv_prev = count_since(Milestone.query.filter_by(status="DELIVERED"), Milestone.event_time, prev_week, week)
+    disp_cur = count_since(Milestone.query.filter_by(status="DISPATCHED"), Milestone.event_time, week)
+    disp_prev = count_since(Milestone.query.filter_by(status="DISPATCHED"), Milestone.event_time, prev_week, week)
+    rej_cur = db.session.query(func.coalesce(func.sum(ImportBatch.rejected), 0)).filter(ImportBatch.uploaded_at >= week).scalar()
+    rej_prev = db.session.query(func.coalesce(func.sum(ImportBatch.rejected), 0)).filter(
+        ImportBatch.uploaded_at >= prev_week, ImportBatch.uploaded_at < week).scalar()
+
+    kpis = [
+        {"label": "Total shipments", "value": total, "delta": pct_change(new_cur, new_prev), "primary": True,
+         "href": url_for("views.shipments")},
+        {"label": "In transit", "value": in_transit, "delta": pct_change(disp_cur, disp_prev),
+         "href": url_for("views.shipments", status="IN_TRANSIT")},
+        {"label": "Delivered", "value": by_status.get("DELIVERED", 0), "delta": pct_change(deliv_cur, deliv_prev),
+         "href": url_for("views.shipments", status="DELIVERED")},
+        {"label": "Rejected rows", "value": rej_cur, "delta": pct_change(rej_cur, rej_prev), "bad_up": True,
+         "href": url_for("views.import_page")},
+    ]
+
+    # Bar chart: status updates per day, last 8 days
+    days = [(now - timedelta(days=i)).date() for i in range(7, -1, -1)]
+    start = now.replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=7)
+    rows = Milestone.query.with_entities(Milestone.event_time).filter(Milestone.event_time >= start).all()
+    per_day = {d: 0 for d in days}
+    for (t,) in rows:
+        if t.date() in per_day:
+            per_day[t.date()] += 1
+    bars = [{"label": d.strftime("%d %b"), "value": per_day[d]} for d in days]
+
+    # Donut: shipments by current status
+    donut, acc = [], 0.0
+    for st in STATUSES:
+        n = by_status.get(st, 0)
+        frac = n / total if total else 0
+        mid = (acc + frac / 2) * 2 * math.pi - math.pi / 2
+        donut.append({"status": st, "count": n, "pct": round(frac * 100), "start": acc, "frac": frac,
+                      "lx": round(85 + 62 * math.cos(mid), 1), "ly": round(85 + 62 * math.sin(mid) + 3, 1)})
+        acc += frac
+    circ = 2 * math.pi * 62
+    for d in donut:
+        d["dash"] = round(d["frac"] * circ, 2)
+        d["offset"] = round(-d["start"] * circ, 2)
+    step = max(1, math.ceil(max([b["value"] for b in bars] + [1]) / 4))
+    y_ticks = [step * i for i in range(5)]
+
+    awaiting = by_status.get("CREATED", 0)
+    pending_retry = RetryItem.query.filter_by(state="PENDING").count()
+    return render_template("dashboard.html", kpis=kpis, bars=bars, y_ticks=y_ticks, y_top=y_ticks[-1],
+                           donut=donut, circ=round(circ, 2), total=total, awaiting=awaiting,
+                           pending_retry=pending_retry,
+                           failed_retry=RetryItem.query.filter_by(state="FAILED").count())
+
+
+# ------------------------------------------------------------------ shipment list
+def filtered_shipments():
+    q = Shipment.query
+    term = request.args.get("q", "").strip()
+    if term:
+        like = f"%{term}%"
+        q = q.filter(or_(Shipment.shipment_ref.ilike(like), Shipment.customer_name.ilike(like),
+                         Shipment.destination.ilike(like)))
+    status = request.args.get("status")
+    if status == "IN_TRANSIT":  # card groups dispatched + in transit
+        q = q.filter(Shipment.current_status.in_(["DISPATCHED", "IN_TRANSIT"]))
+    elif status in STATUSES:
+        q = q.filter(Shipment.current_status == status)
+    for field in ("category", "origin_depot"):
+        val = request.args.get(field)
+        if val:
+            q = q.filter(getattr(Shipment, field) == val)
+    sort = request.args.get("sort", "updated")
+    order = {"updated": Shipment.updated_at.desc(), "ref": Shipment.shipment_ref.asc(),
+             "weight": Shipment.weight_kg.desc(), "customer": Shipment.customer_name.asc()}
+    return q.order_by(order.get(sort, Shipment.updated_at.desc()))
+
+
+@bp.route("/shipments")
+def shipments():
+    q = filtered_shipments()
+    total = q.count()
+    pages = max(1, math.ceil(total / PAGE_SIZE))
+    page = min(max(1, request.args.get("page", 1, type=int)), pages)
+    items = q.offset((page - 1) * PAGE_SIZE).limit(PAGE_SIZE).all()
+
+    by_status = dict(db.session.query(Shipment.current_status, func.count()).group_by(Shipment.current_status).all())
+    week_ago, two_weeks = utcnow() - timedelta(days=7), utcnow() - timedelta(days=14)
+
+    def ms_delta(statuses):
+        base = Milestone.query.filter(Milestone.status.in_(statuses))
+        cur = base.filter(Milestone.event_time >= week_ago).count()
+        prev = base.filter(Milestone.event_time >= two_weeks, Milestone.event_time < week_ago).count()
+        return pct_change(cur, prev)
+
+    cards = [
+        {"key": "CREATED", "label": "Awaiting dispatch", "value": by_status.get("CREATED", 0),
+         "delta": ms_delta(["CREATED"]), "cls": "c-blue"},
+        {"key": "IN_TRANSIT", "label": "In transit", "value": by_status.get("DISPATCHED", 0) + by_status.get("IN_TRANSIT", 0),
+         "delta": ms_delta(["DISPATCHED", "IN_TRANSIT"]), "cls": "c-orange"},
+        {"key": "ARRIVED", "label": "Arrived at depot", "value": by_status.get("ARRIVED", 0),
+         "delta": ms_delta(["ARRIVED"]), "cls": "c-yellow"},
+        {"key": "DELIVERED", "label": "Delivered", "value": by_status.get("DELIVERED", 0),
+         "delta": ms_delta(["DELIVERED"]), "cls": "c-green"},
+    ]
+    active_filters = [(k, request.args[k]) for k in ("status", "category", "origin_depot", "q") if request.args.get(k)]
+    return render_template("shipments.html", items=items, total=total, page=page, pages=pages,
+                           cards=cards, active_filters=active_filters, args=request.args)
+
+
+@bp.route("/shipments/export.csv")
+def export_csv():
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow(["shipment_ref", "customer_name", "origin_depot", "destination", "category",
+                "weight_kg", "current_status", "updated_at"])
+    for s in filtered_shipments().all():
+        w.writerow([s.shipment_ref, s.customer_name, s.origin_depot, s.destination, s.category,
+                    s.weight_kg, s.current_status, s.updated_at.isoformat(timespec="seconds")])
+    return Response(buf.getvalue(), mimetype="text/csv",
+                    headers={"Content-Disposition": "attachment; filename=shipments.csv"})
+
+
+# ------------------------------------------------------------------ create / edit / delete
+@bp.route("/shipments/new", methods=["GET", "POST"])
+def shipment_new():
+    form = request.form if request.method == "POST" else {}
+    if request.method == "POST":
+        try:
+            s = services.create_shipment(request.form)
+            db.session.commit()
+            flash(f"Shipment {s.shipment_ref} created.", "ok")
+            return redirect(url_for("views.shipment_detail", ref=s.shipment_ref))
+        except services.ValidationError as exc:
+            db.session.rollback()
+            flash(str(exc), "error")
+    return render_template("shipment_form.html", form=form, shipment=None)
+
+
+@bp.route("/shipments/<ref>/edit", methods=["GET", "POST"])
+def shipment_edit(ref):
+    s = get_shipment_or_404(ref)
+    if request.method == "POST":
+        try:
+            services.update_shipment(s, request.form)
+            db.session.commit()
+            flash(f"Shipment {ref} updated.", "ok")
+            return redirect(url_for("views.shipment_detail", ref=ref))
+        except services.ValidationError as exc:
+            db.session.rollback()
+            flash(str(exc), "error")
+    form = request.form if request.method == "POST" else {
+        "customer_name": s.customer_name, "customer_phone": s.customer_phone or "",
+        "origin_depot": s.origin_depot, "destination": s.destination,
+        "category": s.category, "weight_kg": s.weight_kg}
+    return render_template("shipment_form.html", form=form, shipment=s)
+
+
+@bp.route("/shipments/<ref>/delete", methods=["POST"])
+def shipment_delete(ref):
+    s = get_shipment_or_404(ref)
+    try:
+        services.delete_shipment(s)
+        db.session.commit()
+        flash(f"Shipment {ref} deleted.", "ok")
+        return redirect(url_for("views.shipments"))
+    except services.TransitionError as exc:
+        flash(str(exc), "error")
+        return redirect(url_for("views.shipment_detail", ref=ref))
+
+
+@bp.route("/shipments/<ref>")
+def shipment_detail(ref):
+    s = get_shipment_or_404(ref)
+    pending = [r for r in RetryItem.query.filter_by(state="PENDING").all() if r.payload.get("shipment_ref") == ref]
+    return render_template("shipment_detail.html", s=s, pending=pending)
+
+
+@bp.route("/shipments/<ref>/milestones", methods=["POST"])
+def milestone_add(ref):
+    get_shipment_or_404(ref)
+    try:
+        event_time = services.parse_time(request.form["event_time"]) if request.form.get("event_time") else None
+        result = services.submit_milestone(ref, request.form.get("status"), request.form.get("depot"),
+                                           request.form.get("note"), event_time)
+        msg = {"recorded": ("Milestone recorded.", "ok"),
+               "duplicate": ("Duplicate update ignored (already recorded).", "warn"),
+               "queued": ("Database unavailable - update saved to the retry queue.", "warn")}[result]
+        flash(*msg)
+    except (services.ValidationError, services.TransitionError) as exc:
+        db.session.rollback()
+        flash(str(exc), "error")
+    return redirect(url_for("views.shipment_detail", ref=ref))
+
+
+# ------------------------------------------------------------------ CSV import
+@bp.route("/import", methods=["GET", "POST"])
+def import_page():
+    if request.method == "POST":
+        f = request.files.get("file")
+        if not f or not f.filename:
+            flash("Choose a CSV file to upload.", "error")
+            return redirect(url_for("views.import_page"))
+        try:
+            batch = services.import_csv(f.read(), f.filename, request.form.get("depot", "DEP-A"))
+            flash(f"Imported {batch.filename}: {batch.accepted} accepted, {batch.rejected} rejected.",
+                  "ok" if not batch.rejected else "warn")
+            return redirect(url_for("views.import_page", batch=batch.id))
+        except services.ValidationError as exc:
+            db.session.rollback()
+            flash(f"File rejected: {exc}", "error")
+            return redirect(url_for("views.import_page"))
+    batches = ImportBatch.query.order_by(ImportBatch.uploaded_at.desc()).limit(10).all()
+    selected = db.session.get(ImportBatch, request.args.get("batch", type=int)) if request.args.get("batch") else (batches[0] if batches else None)
+    rejected = RejectedRow.query.filter_by(batch_id=selected.id).order_by(RejectedRow.row_number).all() if selected else []
+    return render_template("import.html", batches=batches, selected=selected, rejected=rejected,
+                           columns=services.CSV_COLUMNS)
+
+
+# ------------------------------------------------------------------ retry queue
+@bp.route("/retry")
+def retry_page():
+    items = RetryItem.query.order_by(RetryItem.created_at.desc()).limit(50).all()
+    counts = dict(db.session.query(RetryItem.state, func.count()).group_by(RetryItem.state).all())
+    return render_template("retry.html", items=items, counts=counts,
+                           max_attempts=current_app.config["RETRY_MAX_ATTEMPTS"])
+
+
+@bp.route("/retry/run", methods=["POST"])
+def retry_run():
+    # Manual run ignores the backoff wait so the demo is immediate.
+    RetryItem.query.filter_by(state="PENDING").update({"next_attempt_at": utcnow()})
+    db.session.commit()
+    stats = services.run_retry_worker()
+    flash(f"Retry worker: {stats['done']} replayed, {stats['retrying']} will retry, {stats['failed']} failed.", "ok")
+    return redirect(url_for("views.retry_page"))
+
+
+@bp.route("/retry/outage", methods=["POST"])
+def retry_outage():
+    on = request.form.get("on") == "1"
+    services.set_outage(on)
+    flash("Simulated outage ON - new milestone writes will fail and be queued." if on
+          else "Simulated outage OFF - writes go straight to the database.", "warn" if on else "ok")
+    return redirect(request.referrer or url_for("views.retry_page"))

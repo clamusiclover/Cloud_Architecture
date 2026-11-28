@@ -1,0 +1,66 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon with context %}
+{% block title %}Import depot batch{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>Import depot batch</h1>
+    <p class="sub">Upload a depot CSV. Every row is validated; good rows are applied, bad rows are rejected with a reason.</p>
+  </div>
+</div>
+
+<section class="grid detail">
+  <div class="grid" style="gap:18px">
+    <form class="card" method="post" enctype="multipart/form-data">
+      <div class="card-head"><h2>Upload CSV</h2></div>
+      <div class="dropzone">
+        {{ icon('upload') }}
+        <input type="file" name="file" accept=".csv,text/csv" required>
+        <span class="help">UTF-8 CSV, max 2 MB. Synthetic data only.</span>
+      </div>
+      <div class="form-actions" style="align-items:end">
+        <div class="field" style="min-width:200px"><label for="depot">Sending depot</label>
+          <select class="input" id="depot" name="depot">{% for d in DEPOTS %}<option>{{ d }}</option>{% endfor %}</select></div>
+        <button class="btn btn-dark" type="submit">{{ icon('upload') }} Import batch</button>
+      </div>
+    </form>
+
+    {% if selected %}
+    <div class="card">
+      <div class="card-head"><h2>{{ selected.filename }}</h2><span class="hint">{{ selected.depot }} · {{ selected.uploaded_at.strftime('%d %b %Y, %H:%M') }}</span></div>
+      <div class="mini-stats">
+        <div class="mini"><div class="n">{{ selected.total_rows }}</div><div class="l">Rows read</div></div>
+        <div class="mini good"><div class="n">{{ selected.accepted }}</div><div class="l">Accepted</div></div>
+        <div class="mini bad"><div class="n">{{ selected.rejected }}</div><div class="l">Rejected</div></div>
+      </div>
+      {% if rejected %}
+      <table class="table">
+        <thead><tr><th style="width:70px">Row</th><th>Reason</th><th>Raw data</th></tr></thead>
+        <tbody>{% for r in rejected %}
+          <tr><td>{{ r.row_number }}</td><td><span class="status st-ARRIVED">{{ r.reason }}</span></td><td class="mono">{{ r.raw }}</td></tr>
+        {% endfor %}</tbody>
+      </table>
+      {% else %}<p class="sub">No rejected rows in this batch.</p>{% endif %}
+    </div>
+    {% endif %}
+  </div>
+
+  <div class="grid" style="gap:18px">
+    <div class="card">
+      <div class="card-head"><h2>Expected format</h2></div>
+      <div class="codebox">{{ columns|join(',') }}<br>SHP-000101,Kris Payer,DEP-A,Penang Retail Hub,Parcel,12.5,DISPATCHED,2026-11-28T09:15:00</div>
+      <p class="help">Rules: shipment_ref like SHP-000123 · status one of {{ STATUSES|join(', ') }} · ISO event_time · weight &gt; 0 · valid transition · no duplicates (same shipment + status + time).</p>
+      <p class="help">Sample file: <code>sample_data/depot_A_batch.csv</code> (contains deliberate bad rows).</p>
+    </div>
+    <div class="card">
+      <div class="card-head"><h2>Recent batches</h2></div>
+      {% for b in batches %}
+        <a href="{{ url_for('views.import_page', batch=b.id) }}" style="display:flex;justify-content:space-between;padding:10px 0;border-bottom:1px solid var(--line)">
+          <span><b>{{ b.filename }}</b><br><span class="help">{{ b.depot }} · {{ b.uploaded_at.strftime('%d %b, %H:%M') }}</span></span>
+          <span><span class="pill up">{{ b.accepted }} ok</span> {% if b.rejected %}<span class="pill down">{{ b.rejected }} bad</span>{% endif %}</span>
+        </a>
+      {% else %}<p class="sub">No batches yet.</p>{% endfor %}
+    </div>
+  </div>
+</section>
+{% endblock %}

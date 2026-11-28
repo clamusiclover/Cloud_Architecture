@@ -1,0 +1,7 @@
+Flask==3.1.*
+Flask-SQLAlchemy==3.1.*
+PyMySQL==1.1.*
+cryptography>=42        # needed by PyMySQL for MySQL 8 auth
+python-dotenv==1.*
+gunicorn==23.*
+pytest==8.*

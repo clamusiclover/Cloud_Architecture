@@ -1,0 +1,98 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon, delta, status_pill with context %}
+{% block title %}Shipments{% endblock %}
+{% set filter_labels = {"status": "Status", "category": "Category", "origin_depot": "Depot", "q": "Search"} %}
+{% macro url_without(key) -%}
+{%- set params = {} -%}
+{%- for k, v in args.items() if k != key and k != 'page' -%}{%- set _ = params.update({k: v}) -%}{%- endfor -%}
+{{ url_for('views.shipments', **params) }}
+{%- endmacro %}
+{% macro page_url(p) -%}
+{%- set params = {} -%}
+{%- for k, v in args.items() if k != 'page' -%}{%- set _ = params.update({k: v}) -%}{%- endfor -%}
+{{ url_for('views.shipments', page=p, **params) }}
+{%- endmacro %}
+{% block content %}
+<div class="page-head"><h1>Shipment list</h1></div>
+
+<section class="grid status-cards">
+  {% for c in cards %}
+  <a class="scard {{ c.cls }} {{ 'active' if args.get('status') == c.key }}" href="{{ url_for('views.shipments', status=c.key) }}">
+    <div class="band">{{ c.label }}</div>
+    <div class="body"><span class="n">{{ c.value }}</span>
+      <span class="meta">{{ delta(c.delta) }}<span>updates vs last week</span></span></div>
+  </a>
+  {% endfor %}
+</section>
+
+<form class="toolbar" method="get">
+  <label class="search" style="width:260px">{{ icon('search') }}<input name="q" placeholder="Search" value="{{ args.get('q', '') }}"></label>
+  {% if args.get('status') %}<input type="hidden" name="status" value="{{ args['status'] }}">{% endif %}
+  <span class="count"><b>{{ total }}</b> shipments</span>
+  <div class="right">
+    <select class="select" name="category" onchange="this.form.submit()">
+      <option value="">All categories</option>
+      {% for c in CATEGORIES %}<option {{ 'selected' if args.get('category') == c }}>{{ c }}</option>{% endfor %}
+    </select>
+    <select class="select" name="origin_depot" onchange="this.form.submit()">
+      <option value="">All depots</option>
+      {% for d in DEPOTS %}<option {{ 'selected' if args.get('origin_depot') == d }}>{{ d }}</option>{% endfor %}
+    </select>
+    <a class="link-btn" href="{{ url_for('views.export_csv', **args) }}">{{ icon('export') }} Export</a>
+    <select class="select" name="sort" onchange="this.form.submit()" title="Sort">
+      {% for v, l in [('updated', 'Sort: last update'), ('ref', 'Sort: shipment no.'), ('customer', 'Sort: customer'), ('weight', 'Sort: weight')] %}
+      <option value="{{ v }}" {{ 'selected' if args.get('sort', 'updated') == v }}>{{ l }}</option>{% endfor %}
+    </select>
+    <a class="btn btn-dark" href="{{ url_for('views.shipment_new') }}">{{ icon('plus') }} Add shipment</a>
+  </div>
+</form>
+
+<div class="filters">
+  <span class="filter-ico">{{ icon('filter') }}</span>
+  {% for k, v in active_filters %}
+    <span class="chip">{{ filter_labels[k] }}: {{ STATUS_LABELS.get(v, v) if k == 'status' else v }}<a href="{{ url_without(k) }}" title="Remove">✕</a></span>
+  {% endfor %}
+  {% if active_filters %}<a class="clear" href="{{ url_for('views.shipments') }}">Clear all ({{ active_filters|length }})</a>
+  {% else %}<span class="clear">No filters</span>{% endif %}
+  <div class="pager">
+    <span><b>{{ page }}</b> of {{ pages }}</span>
+    {% if page > 1 %}<a href="{{ page_url(page - 1) }}">‹</a>{% else %}<span class="disabled">‹</span>{% endif %}
+    {% if page < pages %}<a href="{{ page_url(page + 1) }}">›</a>{% else %}<span class="disabled">›</span>{% endif %}
+  </div>
+</div>
+
+<table class="table">
+  <thead><tr>
+    <th style="width:38px"><input type="checkbox" aria-label="Select all"></th>
+    <th>Shipment no.</th><th>Customer</th><th>Category</th><th>Weight</th><th>Route</th><th>Last update (UTC)</th><th>Status</th><th style="width:48px"></th>
+  </tr></thead>
+  <tbody>
+  {% for s in items %}
+    <tr>
+      <td><input type="checkbox" aria-label="Select {{ s.shipment_ref }}"></td>
+      <td><a class="strong" href="{{ url_for('views.shipment_detail', ref=s.shipment_ref) }}">№{{ s.shipment_ref }}</a></td>
+      <td><div class="strong">{{ s.customer_name }}</div><div class="muted">{{ s.customer_phone or '—' }}</div></td>
+      <td>{{ s.category }}</td>
+      <td>{{ '%.1f'|format(s.weight_kg) }} kg</td>
+      <td><div>{{ s.origin_depot }}</div><div class="muted">→ {{ s.destination }}</div></td>
+      <td>{{ s.updated_at.strftime('%d.%m.%Y') }}<div class="muted">{{ s.updated_at.strftime('%H:%M') }}</div></td>
+      <td>{{ status_pill(s.current_status) }}</td>
+      <td>
+        <details class="menu"><summary aria-label="Actions">···</summary>
+          <div class="items">
+            <a href="{{ url_for('views.shipment_detail', ref=s.shipment_ref) }}">View history</a>
+            {% if s.next_statuses %}<a href="{{ url_for('views.shipment_detail', ref=s.shipment_ref) }}#record">Record milestone</a>{% endif %}
+            <a href="{{ url_for('views.shipment_edit', ref=s.shipment_ref) }}">Edit details</a>
+            {% if s.can_delete %}
+            <form method="post" action="{{ url_for('views.shipment_delete', ref=s.shipment_ref) }}" onsubmit="return confirm('Delete {{ s.shipment_ref }}?')">
+              <button class="danger" type="submit">Delete</button></form>{% endif %}
+          </div>
+        </details>
+      </td>
+    </tr>
+  {% else %}
+    <tr><td colspan="9" class="empty">No shipments match these filters.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endblock %}

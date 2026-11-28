@@ -1,0 +1,82 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon, delta with context %}
+{% block title %}Dashboard{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>Hello, Operator! 👋</h1>
+    <p class="sub">Here's what's happening across the warehouse and depots this week.</p>
+  </div>
+  <a class="btn btn-dark" href="{{ url_for('views.shipment_new') }}">{{ icon('plus') }} New shipment</a>
+</div>
+
+<section class="grid dash-top">
+  <div class="kpis">
+    {% for k in kpis %}
+    <a class="card kpi {{ 'primary' if k.primary }}" href="{{ k.href }}">
+      <span class="label">{{ k.label }}</span>
+      <span class="arrow-btn">{{ icon('arrow') }}</span>
+      <span class="value">{{ '{:,}'.format(k.value) }} {{ delta(k.delta, k.get('bad_up', False)) }}</span>
+      <span class="foot">Last 7 days vs previous 7</span>
+    </a>
+    {% endfor %}
+  </div>
+
+  <div class="card chart-card">
+    <div class="card-head"><h2>Status updates</h2><span class="hint">Milestones recorded per day</span></div>
+    <a class="arrow-btn dark" href="{{ url_for('views.shipments') }}">{{ icon('arrow') }}</a>
+    <svg class="bar-chart" viewBox="0 0 560 240" preserveAspectRatio="none" role="img" aria-label="Status updates per day">
+      {% for t in y_ticks %}
+        {% set y = 205 - (t / y_top) * 185 %}
+        <line x1="44" x2="556" y1="{{ y }}" y2="{{ y }}" stroke="#e6e9f0" stroke-dasharray="3 4"/>
+        <text x="36" y="{{ y + 3 }}" text-anchor="end">{{ t }}</text>
+      {% endfor %}
+      {% for b in bars %}
+        {% set slot = 512 / bars|length %}
+        {% set h = (b.value / y_top) * 185 %}
+        {% set x = 44 + slot * loop.index0 + (slot - 38) / 2 %}
+        <rect class="bar" x="{{ x }}" y="{{ 205 - h }}" width="38" height="{{ h if h > 0 else 0 }}" rx="7"><title>{{ b.label }}: {{ b.value }} updates</title></rect>
+        {% if b.value %}<text x="{{ x + 19 }}" y="{{ 199 - h }}" text-anchor="middle" style="fill:#16171d;font-weight:600">{{ b.value }}</text>{% endif %}
+        <text x="{{ x + 19 }}" y="228" text-anchor="middle">{{ b.label }}</text>
+      {% endfor %}
+    </svg>
+  </div>
+</section>
+
+<section class="grid dash-bottom">
+  <a class="card big-stat" href="{{ url_for('views.shipments', status='CREATED') }}">
+    <span class="ico">{{ icon('check') }}</span>
+    <span class="arrow-btn dark">{{ icon('arrow') }}</span>
+    <div class="num">{{ awaiting }}<small>shipments</small></div>
+    <p>{{ awaiting }} shipments <span class="warn">are awaiting</span> dispatch.</p>
+  </a>
+  <a class="card big-stat" href="{{ url_for('views.retry_page') }}">
+    <svg class="waves" viewBox="0 0 200 200" aria-hidden="true">
+      {% for i in range(14) %}<path d="M{{ 20 + i*6 }} 0 C {{ 120 + i*4 }} 60, {{ 30 + i*5 }} 120, {{ 160 + i*2 }} 200" stroke="#7f8cff" stroke-width=".7" fill="none"/>{% endfor %}
+    </svg>
+    <span class="ico">{{ icon('retry') }}</span>
+    <div class="num">{{ pending_retry }}<small>updates</small></div>
+    <p>{{ pending_retry }} updates <span class="warn">are waiting</span> in the retry queue{% if failed_retry %}, {{ failed_retry }} failed{% endif %}.</p>
+  </a>
+
+  <div class="card donut-card">
+    <div class="card-head"><h2>Shipments by status</h2><span class="hint">Current status of {{ total }} shipments</span></div>
+    <a class="arrow-btn dark" href="{{ url_for('views.shipments') }}">{{ icon('arrow') }}</a>
+    <div class="donut-wrap">
+      <svg class="donut" viewBox="0 0 170 170" role="img" aria-label="Shipments by status">
+        <circle cx="85" cy="85" r="62" fill="none" stroke="#eef1f7" stroke-width="34"/>
+        {% for d in donut if d.count %}
+          <circle cx="85" cy="85" r="62" fill="none" stroke="{{ STATUS_COLORS[d.status] }}" stroke-width="34"
+                  stroke-dasharray="{{ d.dash }} {{ circ }}" stroke-dashoffset="{{ d.offset }}" transform="rotate(-90 85 85)"><title>{{ STATUS_LABELS[d.status] }}: {{ d.count }}</title></circle>
+        {% endfor %}
+        {% for d in donut if d.pct >= 6 %}<text x="{{ d.lx }}" y="{{ d.ly }}" text-anchor="middle">{{ d.pct }}%</text>{% endfor %}
+      </svg>
+      <ul class="legend">
+        {% for d in donut %}
+        <li><span class="sw" style="background: {{ STATUS_COLORS[d.status] }}"></span><a href="{{ url_for('views.shipments', status=d.status) }}">{{ STATUS_LABELS[d.status] }}</a><b>{{ d.count }}</b></li>
+        {% endfor %}
+      </ul>
+    </div>
+  </div>
+</section>
+{% endblock %}

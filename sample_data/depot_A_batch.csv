@@ -1,0 +1,29 @@
+shipment_ref,customer_name,origin_depot,destination,category,weight_kg,status,event_time
+SHP-000500,Sofia Wong,DEP-A,Ipoh Distribution,Cold chain,325.6,CREATED,2026-11-28T02:16:58
+SHP-000500,Sofia Wong,DEP-A,Ipoh Distribution,Cold chain,325.6,DISPATCHED,2026-11-28T02:46:58
+SHP-000501,Aina Rahman,DEP-A,Melaka Outlet,Bulky,29.5,CREATED,2026-11-28T02:23:58
+SHP-000501,Aina Rahman,DEP-A,Melaka Outlet,Bulky,29.5,DISPATCHED,2026-11-28T02:53:58
+SHP-000502,Kris Payer,DEP-A,Penang Retail Hub,Cold chain,209.4,CREATED,2026-11-28T02:30:58
+SHP-000502,Kris Payer,DEP-A,Penang Retail Hub,Cold chain,209.4,DISPATCHED,2026-11-28T03:00:58
+SHP-000503,Hafiz Ismail,DEP-A,Penang Retail Hub,Bulky,62.3,CREATED,2026-11-28T02:37:58
+SHP-000503,Hafiz Ismail,DEP-A,Penang Retail Hub,Bulky,62.3,DISPATCHED,2026-11-28T03:07:58
+SHP-000504,Kris Payer,DEP-A,Kuantan Depot,Bulky,198.6,CREATED,2026-11-28T02:44:58
+SHP-000505,Kris Payer,DEP-A,Kuantan Depot,Pallet,145.2,CREATED,2026-11-28T02:51:58
+SHP-000505,Kris Payer,DEP-A,Kuantan Depot,Pallet,145.2,DISPATCHED,2026-11-28T03:21:58
+SHP-000506,Aina Rahman,DEP-A,Kuantan Depot,Container,280.3,CREATED,2026-11-28T02:58:58
+SHP-000507,Aina Rahman,DEP-A,Kuantan Depot,Bulky,319.6,CREATED,2026-11-28T03:05:58
+SHP-000507,Aina Rahman,DEP-A,Kuantan Depot,Bulky,319.6,DISPATCHED,2026-11-28T03:35:58
+SHP-000508,Aina Rahman,DEP-A,Kuantan Depot,Parcel,309.7,CREATED,2026-11-28T03:12:58
+SHP-000508,Aina Rahman,DEP-A,Kuantan Depot,Parcel,309.7,DISPATCHED,2026-11-28T03:42:58
+SHP-000509,Hafiz Ismail,DEP-A,Melaka Outlet,Cold chain,293.0,CREATED,2026-11-28T03:19:58
+SHP-000509,Hafiz Ismail,DEP-A,Melaka Outlet,Cold chain,293.0,DISPATCHED,2026-11-28T03:49:58
+SHP-000510,Arjun Tan,DEP-A,Ipoh Distribution,Pallet,349.6,CREATED,2026-11-28T03:26:58
+SHP-000510,Arjun Tan,DEP-A,Ipoh Distribution,Pallet,349.6,DISPATCHED,2026-11-28T03:56:58
+SHP-000511,Arjun Tan,DEP-A,Kuantan Depot,Cold chain,437.6,CREATED,2026-11-28T03:33:58
+SHP-12A,Bad Ref,DEP-A,Nowhere,Parcel,1,CREATED,2026-11-28T02:16:58
+SHP-000500,Sofia Wong,DEP-A,Ipoh Distribution,Cold chain,325.6,LOST,2026-11-28T02:16:58
+SHP-999998,No Weight,DEP-A,Ipoh Distribution,Parcel,abc,CREATED,2026-11-28T02:16:58
+SHP-999997,Bad Time,DEP-A,Ipoh Distribution,Parcel,5,CREATED,28/11/2026 10am
+SHP-000500,Sofia Wong,DEP-A,Ipoh Distribution,Cold chain,325.6,CREATED,2026-11-28T02:16:58
+SHP-000500,Sofia Wong,DEP-A,Ipoh Distribution,Cold chain,325.6,DELIVERED,2026-11-28T03:16:58
+SHP-999996,,DEP-A,Seremban Hub,Pallet,40,CREATED,2026-11-28T02:16:58

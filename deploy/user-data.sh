@@ -1,0 +1,45 @@
+#!/bin/bash
+# EC2 user data for Amazon Linux 2023 (Learner Lab). Paste into the launch template.
+# Before use: upload the repo zip to S3 (aws s3 cp logistics-tracker.zip s3://<bucket>/app/) and set the values below.
+# The instance profile must be LabRole so the instance can read from S3.
+set -euxo pipefail
+
+APP_BUCKET="logistics-poc-imports"          # bucket holding app/logistics-tracker.zip
+DATABASE_URL="mysql+pymysql://admin:CHANGE_ME@CHANGE_ME.rds.amazonaws.com:3306/logistics"
+SECRET_KEY="$(openssl rand -hex 24)"
+
+dnf install -y python3 python3-pip unzip cronie
+systemctl enable --now crond
+
+mkdir -p /opt/logitrack && cd /opt/logitrack
+aws s3 cp "s3://${APP_BUCKET}/app/logistics-tracker.zip" app.zip
+unzip -o app.zip && rm app.zip
+python3 -m venv .venv
+.venv/bin/pip install -r requirements.txt
+
+cat > .env <<ENV
+DATABASE_URL=${DATABASE_URL}
+SECRET_KEY=${SECRET_KEY}
+ENV
+
+# Seed synthetic data once (skips automatically if the database already has data)
+.venv/bin/flask --app run seed || true
+
+cat > /etc/systemd/system/logitrack.service <<'UNIT'
+[Unit]
+Description=LogiTrack shipment tracking prototype
+After=network-online.target
+
+[Service]
+WorkingDirectory=/opt/logitrack
+ExecStart=/opt/logitrack/.venv/bin/gunicorn -w 2 -b 0.0.0.0:80 --access-logfile /var/log/logitrack-access.log --error-logfile /var/log/logitrack-error.log run:app
+Restart=always
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+systemctl daemon-reload
+systemctl enable --now logitrack
+
+# Retry worker every minute (application-level queue fallback)
+echo "* * * * * root cd /opt/logitrack && .venv/bin/flask --app run retry-worker >> /var/log/logitrack-retry.log 2>&1" > /etc/cron.d/logitrack-retry

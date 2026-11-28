@@ -1,0 +1,139 @@
+from datetime import datetime, timezone
+
+from flask_sqlalchemy import SQLAlchemy
+
+db = SQLAlchemy()
+
+STATUSES = ["CREATED", "DISPATCHED", "IN_TRANSIT", "ARRIVED", "DELIVERED"]
+
+# Allowed status transitions (a shipment can arrive at a depot and be dispatched onward).
+TRANSITIONS = {
+    "CREATED": {"DISPATCHED"},
+    "DISPATCHED": {"IN_TRANSIT", "ARRIVED"},
+    "IN_TRANSIT": {"ARRIVED"},
+    "ARRIVED": {"DISPATCHED", "DELIVERED"},
+    "DELIVERED": set(),
+}
+
+
+def utcnow():
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+class Shipment(db.Model):
+    __tablename__ = "shipments"
+    id = db.Column(db.Integer, primary_key=True)
+    shipment_ref = db.Column(db.String(20), unique=True, nullable=False, index=True)
+    customer_name = db.Column(db.String(120), nullable=False)
+    customer_phone = db.Column(db.String(30))
+    origin_depot = db.Column(db.String(20), nullable=False)
+    destination = db.Column(db.String(120), nullable=False)
+    category = db.Column(db.String(30), nullable=False)
+    weight_kg = db.Column(db.Numeric(10, 2), nullable=False)
+    current_status = db.Column(db.String(20), nullable=False, default="CREATED", index=True)
+    created_at = db.Column(db.DateTime, nullable=False, default=utcnow)
+    updated_at = db.Column(db.DateTime, nullable=False, default=utcnow, onupdate=utcnow)
+
+    milestones = db.relationship(
+        "Milestone", backref="shipment", cascade="all, delete-orphan",
+        order_by="Milestone.event_time.desc()",
+    )
+
+    @property
+    def next_statuses(self):
+        return [s for s in STATUSES if s in TRANSITIONS[self.current_status]]
+
+    @property
+    def can_delete(self):
+        # Only shipments that never left the depot may be deleted (keeps the audit trail).
+        return self.current_status == "CREATED"
+
+    def to_dict(self, history=False):
+        d = {
+            "shipment_ref": self.shipment_ref,
+            "customer_name": self.customer_name,
+            "origin_depot": self.origin_depot,
+            "destination": self.destination,
+            "category": self.category,
+            "weight_kg": float(self.weight_kg),
+            "current_status": self.current_status,
+            "updated_at": self.updated_at.isoformat(),
+        }
+        if history:
+            d["history"] = [m.to_dict() for m in self.milestones]
+        return d
+
+
+class Milestone(db.Model):
+    __tablename__ = "milestones"
+    id = db.Column(db.Integer, primary_key=True)
+    shipment_id = db.Column(db.Integer, db.ForeignKey("shipments.id"), nullable=False, index=True)
+    status = db.Column(db.String(20), nullable=False)
+    depot = db.Column(db.String(20), nullable=False)
+    note = db.Column(db.String(255))
+    event_time = db.Column(db.DateTime, nullable=False, index=True)
+    source = db.Column(db.String(20), nullable=False, default="ui")  # ui | import | api | retry
+    idempotency_key = db.Column(db.String(120), unique=True, nullable=False)
+    recorded_at = db.Column(db.DateTime, nullable=False, default=utcnow)
+
+    def to_dict(self):
+        return {
+            "status": self.status,
+            "depot": self.depot,
+            "note": self.note,
+            "event_time": self.event_time.isoformat(),
+            "source": self.source,
+        }
+
+
+class ImportBatch(db.Model):
+    __tablename__ = "import_batches"
+    id = db.Column(db.Integer, primary_key=True)
+    filename = db.Column(db.String(255), nullable=False)
+    depot = db.Column(db.String(20), nullable=False)
+    uploaded_at = db.Column(db.DateTime, nullable=False, default=utcnow)
+    total_rows = db.Column(db.Integer, nullable=False, default=0)
+    accepted = db.Column(db.Integer, nullable=False, default=0)
+    rejected = db.Column(db.Integer, nullable=False, default=0)
+    rejected_rows = db.relationship("RejectedRow", backref="batch", cascade="all, delete-orphan")
+
+
+class RejectedRow(db.Model):
+    __tablename__ = "rejected_rows"
+    id = db.Column(db.Integer, primary_key=True)
+    batch_id = db.Column(db.Integer, db.ForeignKey("import_batches.id"), nullable=False, index=True)
+    row_number = db.Column(db.Integer, nullable=False)
+    raw = db.Column(db.Text, nullable=False)
+    reason = db.Column(db.String(255), nullable=False)
+
+
+class RetryItem(db.Model):
+    """Application-level queue (fallback for SQS + DLQ in the Learner Lab)."""
+    __tablename__ = "retry_queue"
+    id = db.Column(db.Integer, primary_key=True)
+    payload = db.Column(db.JSON, nullable=False)
+    attempts = db.Column(db.Integer, nullable=False, default=0)
+    state = db.Column(db.String(10), nullable=False, default="PENDING", index=True)  # PENDING|DONE|FAILED
+    last_error = db.Column(db.String(255))
+    next_attempt_at = db.Column(db.DateTime, nullable=False, default=utcnow)
+    created_at = db.Column(db.DateTime, nullable=False, default=utcnow)
+
+
+class AppSetting(db.Model):
+    """Small key/value table so settings are shared by every EC2 instance behind the ALB."""
+    __tablename__ = "app_settings"
+    key = db.Column(db.String(50), primary_key=True)
+    value = db.Column(db.String(255), nullable=False)
+
+    @staticmethod
+    def get(key, default=None):
+        row = db.session.get(AppSetting, key)
+        return row.value if row else default
+
+    @staticmethod
+    def set(key, value):
+        row = db.session.get(AppSetting, key)
+        if row:
+            row.value = value
+        else:
+            db.session.add(AppSetting(key=key, value=value))
