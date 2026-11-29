@@ -64,7 +64,7 @@ python3 -m venv .venv && source .venv/bin/activate     # Windows: .venv\Scripts\
 pip install -r requirements.txt
 flask --app run seed                                  # 60 synthetic shipments (SQLite in instance/)
 flask --app run run --debug                           # http://127.0.0.1:5000
-pytest -v                                             # 10 functional tests (TC01–TC10)
+pytest -v                                             # 15 functional tests (TC01–TC15)
 ```
 
 Try it:
@@ -89,6 +89,7 @@ Run the retry worker from the command line (on EC2 it runs from cron every minut
 ```bash
 flask --app run retry-worker          # once
 flask --app run retry-worker --loop   # every 60 s
+flask --app run sqs-worker            # SQS consumer (needs SQS_QUEUE_URL; runs as a service on EC2)
 ```
 
 ## Deploy in the Learner Lab (later, to save budget)
@@ -120,7 +121,7 @@ sample_data/    depot_A_batch.csv with deliberate bad rows
 sql/            schema.sql (MySQL 8 reference DDL)
 deploy/         user-data.sh for EC2 (manual build)
 cfn/            CloudFormation stacks 1-5 + deploy.sh / delete.sh (Learner Lab build)
-tests/          pytest functional tests (A3 test evidence)
+tests/          pytest functional tests TC01-TC15 (A3 test evidence, SQS worker with a fake queue)
 docs/           TEAM_PLAN.md, diagrams/ (draw.io: A1, A2, A3), screenshots/
 .devcontainer/  GitHub Codespaces setup
 ```

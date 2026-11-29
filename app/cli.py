@@ -17,6 +17,15 @@ def register(app):
                 break
             time.sleep(60)
 
+    @app.cli.command("sqs-worker")
+    @click.option("--queue-url", envvar="SQS_QUEUE_URL", required=True,
+                  help="Status-updates queue URL (default: SQS_QUEUE_URL from .env).")
+    @click.option("--once", is_flag=True, help="Process one batch and exit.")
+    def sqs_worker(queue_url, once):
+        """Apply status updates from the SQS FIFO queue (runs as a systemd service on EC2)."""
+        from . import sqs_worker as worker
+        worker.run(queue_url, once=once, log=lambda line: click.echo(line, err=False))
+
     @app.cli.command("seed")
     @click.option("--shipments", default=60, show_default=True)
     def seed(shipments):

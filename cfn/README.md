@@ -60,9 +60,30 @@ cfn-lint cfn/*.yaml
   ```
 - The Lambda applies the rules that don't need the database (columns, ref format, status, time, depot, category, weight, duplicates within the file). Transition rules and "already recorded" are checked by the queue consumer.
 
-## Still to do (not in the templates)
+## SQS worker (flows 3, 5 and 6)
 
-- **SQS consumer in the app.** Nothing reads the queue yet. The app still writes milestones straight to the database and uses the `retry_queue` table as the fallback. A worker that long-polls `SQS_QUEUE_URL` (already set in the instance's `.env`) and calls `create_shipment` / `record_milestone` is the next app task (Member 2 + Member 3).
+Every EC2 instance runs `flask --app run sqs-worker` as the systemd service `logitrack-sqs` ([app/sqs_worker.py](../app/sqs_worker.py)). It long-polls the queue and applies each message with the same rules as the web app (`source = sqs` in the history):
+
+| Outcome | What the worker does | Demo |
+| --- | --- | --- |
+| Applied, or already applied (same idempotency key) | Deletes the message | Upload `depot_A_batch.csv` to `raw/`: 21 rows applied |
+| Permanent error (invalid transition, bad data) | Leaves it, retries after 5 s; SQS moves it to the DLQ after 5 receives → alarm → SNS email | Row 28 of the sample (DISPATCHED → DELIVERED) |
+| Temporary error (database down, failure injection ON) | Leaves it for the 60 s visibility timeout, nothing lost | Turn failure injection ON on the Retry page, upload, turn it OFF |
+
+Later messages for the same shipment wait behind a failed one, so the order is kept.
+
+Recovery demo (stop the worker → queue builds → restart → drains with no duplicates), on **each** instance via SSH or Session Manager:
+
+```bash
+sudo systemctl stop logitrack-sqs     # upload a CSV, watch queue depth rise on the dashboard
+sudo systemctl start logitrack-sqs    # queue drains; check the shipment history has no duplicates
+```
+
+Worker logs: CloudWatch log group `/logistics-poc/app`, stream `<instance-id>/sqs-worker`.
+
+## Still to do
+
+- **Operator updates through SQS (flow 4).** The web UI and `POST /api/milestones` still write straight to the database (201), with the `retry_queue` table as the fallback. Sending them to the queue and returning 202 is a small change in `services.submit_milestone` if the group wants flow 4 exactly as drawn.
 - **HTTPS** on the ALB needs a certificate, so the Lab build is HTTP only (sg-alb already allows 443).
 
 ## Fallbacks if a ★ service is not allowed
