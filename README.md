@@ -93,6 +93,10 @@ flask --app run retry-worker --loop   # every 60 s
 
 ## Deploy in the Learner Lab (later, to save budget)
 
+**With CloudFormation (recommended):** `bash cfn/deploy.sh` builds the whole stack and `bash cfn/delete.sh` removes it. See [cfn/README.md](cfn/README.md).
+
+**By hand** (fallback if CloudFormation is not allowed):
+
 1. Create RDS MySQL 8: `db.t3.micro`, Free Tier template, gp2 20 GB, single-AZ, initial database name `logistics`, security group `sg-db` (3306 from `sg-app`). The tables are created automatically on first start; `sql/schema.sql` is the reference DDL.
 2. Zip this repo and upload it to S3:
     ```bash
@@ -114,7 +118,8 @@ app/            Flask app (models, services = business rules, views, api, templa
 scripts/        seed.py (synthetic data), depot_simulator.py (CSV + burst generator)
 sample_data/    depot_A_batch.csv with deliberate bad rows
 sql/            schema.sql (MySQL 8 reference DDL)
-deploy/         user-data.sh for EC2
+deploy/         user-data.sh for EC2 (manual build)
+cfn/            CloudFormation stacks 1-5 + deploy.sh / delete.sh (Learner Lab build)
 tests/          pytest functional tests (A3 test evidence)
 docs/           TEAM_PLAN.md, diagrams/ (draw.io: A1, A2, A3), screenshots/
 .devcontainer/  GitHub Codespaces setup

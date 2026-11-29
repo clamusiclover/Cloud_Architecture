@@ -1,0 +1,83 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  CT141 Scenario 04 (A3 Learner Lab) - stack 2 of 5: database.
+  Owner: Member 2 (App & Data). RDS MySQL 8, db.t3.micro, gp2 20 GB,
+  single-AZ (Learner Lab rule), in a DB subnet group over the two private
+  subnets, protected by sg-db. The app creates its tables on first start
+  (sql/schema.sql is the reference DDL). Needs stack 1.
+
+Metadata:
+  cfn-lint:
+    config:
+      # W3010: AZ fixed by the team plan. W1011: Secrets Manager is A2 design-only; the Lab build uses a NoEcho parameter.
+      ignore_checks: [W3010, W1011]
+
+Parameters:
+  ProjectName:
+    Type: String
+    Default: logistics-poc
+  Owner:
+    Type: String
+    Default: member2
+  DBUsername:
+    Type: String
+    Default: admin
+    AllowedPattern: '^[a-zA-Z][a-zA-Z0-9]{0,15}$'
+  DBPassword:
+    Type: String
+    NoEcho: true
+    MinLength: 8
+    MaxLength: 41
+    AllowedPattern: '^[a-zA-Z0-9]+$'
+    ConstraintDescription: 8-41 letters and digits only (it is placed in a connection URL).
+
+Resources:
+  DbSubnetGroup:
+    Type: AWS::RDS::DBSubnetGroup
+    Properties:
+      DBSubnetGroupName: !Sub "${ProjectName}-db-subnets"
+      DBSubnetGroupDescription: Private subnets 10.0.11.0/24 (1a) and 10.0.12.0/24 (1b)
+      SubnetIds:
+        - !ImportValue { "Fn::Sub": "${ProjectName}-PrivateSubnet1Id" }
+        - !ImportValue { "Fn::Sub": "${ProjectName}-PrivateSubnet2Id" }
+      Tags:
+        - { Key: Project, Value: CT141-S04 }
+        - { Key: Owner, Value: !Ref Owner }
+
+  Database:
+    Type: AWS::RDS::DBInstance
+    DeletionPolicy: Delete          # demo stack: no final snapshot (take one by hand if you need it)
+    UpdateReplacePolicy: Delete
+    Properties:
+      DBInstanceIdentifier: !Sub "${ProjectName}-db"
+      Engine: mysql
+      EngineVersion: "8.0"
+      DBInstanceClass: db.t3.micro
+      AllocatedStorage: "20"
+      StorageType: gp2
+      MultiAZ: false                # Learner Lab: no Multi-AZ / standby
+      AvailabilityZone: us-east-1a
+      DBName: logistics
+      MasterUsername: !Ref DBUsername
+      MasterUserPassword: !Ref DBPassword
+      DBSubnetGroupName: !Ref DbSubnetGroup
+      VPCSecurityGroups:
+        - !ImportValue { "Fn::Sub": "${ProjectName}-DbSgId" }
+      PubliclyAccessible: false
+      BackupRetentionPeriod: 1      # automated backups on (evidence), kept short
+      DeleteAutomatedBackups: true
+      Tags:
+        - { Key: Name, Value: !Sub "${ProjectName}-db" }
+        - { Key: Project, Value: CT141-S04 }
+        - { Key: Owner, Value: !Ref Owner }
+
+Outputs:
+  DbEndpoint:
+    Value: !GetAtt Database.Endpoint.Address
+    Export: { Name: !Sub "${ProjectName}-DbEndpoint" }
+  DbInstanceId:
+    Value: !Ref Database
+    Export: { Name: !Sub "${ProjectName}-DbInstanceId" }
+  DbUsername:
+    Value: !Ref DBUsername
+    Export: { Name: !Sub "${ProjectName}-DbUsername" }

@@ -1,0 +1,140 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  CT141 Scenario 04 (A3 Learner Lab) - stack 5 of 5: monitoring.
+  Owner: Member 3 (Event Processing & Ops). CloudWatch dashboard (EC2 CPU,
+  ALB requests/5xx/healthy hosts, SQS queue + DLQ depth, Lambda, RDS) and
+  alarms that notify the SNS ops topic. The DLQ alarm lives in stack 3.
+  Needs stacks 2-4.
+
+Parameters:
+  ProjectName:
+    Type: String
+    Default: logistics-poc
+
+Resources:
+  Alb5xxAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "${ProjectName}-alb-5xx"
+      AlarmDescription: The app returned more than 5 server errors in 5 minutes.
+      Namespace: AWS/ApplicationELB
+      MetricName: HTTPCode_Target_5XX_Count
+      Dimensions:
+        - { Name: LoadBalancer, Value: !ImportValue { "Fn::Sub": "${ProjectName}-AlbFullName" } }
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 5
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!ImportValue { "Fn::Sub": "${ProjectName}-AlertsTopicArn" }]
+
+  UnhealthyHostsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "${ProjectName}-unhealthy-hosts"
+      AlarmDescription: At least one EC2 instance is failing the /health check (HA test).
+      Namespace: AWS/ApplicationELB
+      MetricName: UnHealthyHostCount
+      Dimensions:
+        - { Name: LoadBalancer, Value: !ImportValue { "Fn::Sub": "${ProjectName}-AlbFullName" } }
+        - { Name: TargetGroup, Value: !ImportValue { "Fn::Sub": "${ProjectName}-TgFullName" } }
+      Statistic: Maximum
+      Period: 60
+      EvaluationPeriods: 2
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!ImportValue { "Fn::Sub": "${ProjectName}-AlertsTopicArn" }]
+      OKActions: [!ImportValue { "Fn::Sub": "${ProjectName}-AlertsTopicArn" }]
+
+  HighCpuAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "${ProjectName}-high-cpu"
+      AlarmDescription: Average EC2 CPU above 80% for 5 minutes (burst test).
+      Namespace: AWS/EC2
+      MetricName: CPUUtilization
+      Dimensions:
+        - { Name: AutoScalingGroupName, Value: !ImportValue { "Fn::Sub": "${ProjectName}-AsgName" } }
+      Statistic: Average
+      Period: 60
+      EvaluationPeriods: 5
+      Threshold: 80
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!ImportValue { "Fn::Sub": "${ProjectName}-AlertsTopicArn" }]
+
+  ValidatorErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "${ProjectName}-validator-errors"
+      AlarmDescription: The CSV validator Lambda failed.
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+        - { Name: FunctionName, Value: !ImportValue { "Fn::Sub": "${ProjectName}-ValidatorFunctionName" } }
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!ImportValue { "Fn::Sub": "${ProjectName}-AlertsTopicArn" }]
+
+  Dashboard:
+    Type: AWS::CloudWatch::Dashboard
+    Properties:
+      DashboardName: !Sub "${ProjectName}-dashboard"
+      DashboardBody:
+        Fn::Sub:
+          - |
+            {
+              "widgets": [
+                {"type": "metric", "x": 0, "y": 0, "width": 12, "height": 6, "properties": {
+                  "title": "EC2 CPU (ASG average) and instances in service", "region": "${AWS::Region}", "stat": "Average", "period": 60,
+                  "metrics": [
+                    ["AWS/EC2", "CPUUtilization", "AutoScalingGroupName", "${Asg}"],
+                    ["AWS/AutoScaling", "GroupInServiceInstances", "AutoScalingGroupName", "${Asg}", {"yAxis": "right"}]
+                  ],
+                  "annotations": {"horizontal": [{"label": "Scale-out target 60%", "value": 60}]}}},
+                {"type": "metric", "x": 12, "y": 0, "width": 12, "height": 6, "properties": {
+                  "title": "ALB requests, 5xx and healthy hosts", "region": "${AWS::Region}", "period": 60,
+                  "metrics": [
+                    ["AWS/ApplicationELB", "RequestCount", "LoadBalancer", "${Alb}", {"stat": "Sum"}],
+                    ["AWS/ApplicationELB", "HTTPCode_Target_5XX_Count", "LoadBalancer", "${Alb}", {"stat": "Sum"}],
+                    ["AWS/ApplicationELB", "HealthyHostCount", "TargetGroup", "${Tg}", "LoadBalancer", "${Alb}", {"stat": "Minimum", "yAxis": "right"}]
+                  ]}},
+                {"type": "metric", "x": 0, "y": 6, "width": 12, "height": 6, "properties": {
+                  "title": "SQS status-updates queue depth vs DLQ", "region": "${AWS::Region}", "stat": "Maximum", "period": 60,
+                  "metrics": [
+                    ["AWS/SQS", "ApproximateNumberOfMessagesVisible", "QueueName", "${Queue}"],
+                    ["AWS/SQS", "ApproximateNumberOfMessagesVisible", "QueueName", "${Dlq}"],
+                    ["AWS/SQS", "NumberOfMessagesSent", "QueueName", "${Queue}", {"stat": "Sum"}]
+                  ]}},
+                {"type": "metric", "x": 12, "y": 6, "width": 12, "height": 6, "properties": {
+                  "title": "CSV validator Lambda", "region": "${AWS::Region}", "stat": "Sum", "period": 300,
+                  "metrics": [
+                    ["AWS/Lambda", "Invocations", "FunctionName", "${Fn}"],
+                    ["AWS/Lambda", "Errors", "FunctionName", "${Fn}"],
+                    ["AWS/Lambda", "Duration", "FunctionName", "${Fn}", {"stat": "Average", "yAxis": "right"}]
+                  ]}},
+                {"type": "metric", "x": 0, "y": 12, "width": 24, "height": 6, "properties": {
+                  "title": "RDS MySQL", "region": "${AWS::Region}", "stat": "Average", "period": 60,
+                  "metrics": [
+                    ["AWS/RDS", "CPUUtilization", "DBInstanceIdentifier", "${Db}"],
+                    ["AWS/RDS", "DatabaseConnections", "DBInstanceIdentifier", "${Db}", {"yAxis": "right"}]
+                  ]}}
+              ]
+            }
+          - Asg: !ImportValue { "Fn::Sub": "${ProjectName}-AsgName" }
+            Alb: !ImportValue { "Fn::Sub": "${ProjectName}-AlbFullName" }
+            Tg: !ImportValue { "Fn::Sub": "${ProjectName}-TgFullName" }
+            Queue: !ImportValue { "Fn::Sub": "${ProjectName}-StatusQueueName" }
+            Dlq: !ImportValue { "Fn::Sub": "${ProjectName}-DlqName" }
+            Fn: !ImportValue { "Fn::Sub": "${ProjectName}-ValidatorFunctionName" }
+            Db: !ImportValue { "Fn::Sub": "${ProjectName}-DbInstanceId" }
+
+Outputs:
+  DashboardUrl:
+    Value: !Sub "https://${AWS::Region}.console.aws.amazon.com/cloudwatch/home?region=${AWS::Region}#dashboards:name=${ProjectName}-dashboard"
