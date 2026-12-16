@@ -47,6 +47,7 @@ Each running copy (your laptop, your codespace) has its **own** demo database, s
 
 - Status flow: `CREATED → DISPATCHED → IN_TRANSIT → ARRIVED → DELIVERED`. Shipments can also go `DISPATCHED → ARRIVED`, and `ARRIVED → DISPATCHED` when sent onward. Any other transition is rejected (HTTP 409).
 - Every update has an idempotency key (`shipment_ref:status:event_time`). Replays and duplicate rows are stored once.
+- Locally, milestone updates are written straight to the database. On AWS (`SQS_QUEUE_URL` set), the UI and API check the update, send it to the SQS FIFO queue and return 202; the SQS worker writes it a moment later (flow 4). Set `MILESTONES_VIA_SQS=off` to turn this off.
 
 **JSON API**
 
@@ -55,7 +56,7 @@ Each running copy (your laptop, your codespace) has its **own** demo database, s
 | GET | `/api/shipments?status=` | List shipments |
 | GET | `/api/shipments/<ref>` | Latest status + history |
 | POST | `/api/shipments` | Create a shipment |
-| POST | `/api/milestones` | Returns 201 recorded · 200 duplicate · 202 queued for retry · 400/409 invalid |
+| POST | `/api/milestones` | Returns 201 recorded · 200 duplicate · 202 sent to SQS (on AWS) or queued for retry · 400/409 invalid |
 
 ## Run locally (no AWS, zero cost)
 
@@ -64,7 +65,7 @@ python3 -m venv .venv && source .venv/bin/activate     # Windows: .venv\Scripts\
 pip install -r requirements.txt
 flask --app run seed                                  # 60 synthetic shipments (SQLite in instance/)
 flask --app run run --debug                           # http://127.0.0.1:5000
-pytest -v                                             # 15 functional tests (TC01–TC15)
+pytest -v                                             # 18 functional tests (TC01–TC18)
 ```
 
 Try it:
@@ -121,7 +122,7 @@ sample_data/    depot_A_batch.csv with deliberate bad rows
 sql/            schema.sql (MySQL 8 reference DDL)
 deploy/         user-data.sh for EC2 (manual build)
 cfn/            CloudFormation stacks 1-5 + deploy.sh / delete.sh (Learner Lab build)
-tests/          pytest functional tests TC01-TC15 (A3 test evidence, SQS worker with a fake queue)
+tests/          pytest functional tests TC01-TC18 (A3 test evidence, SQS flows with a fake queue)
 docs/           TEAM_PLAN.md, diagrams/ (draw.io: A1, A2, A3), screenshots/
 .devcontainer/  GitHub Codespaces setup
 ```

@@ -1,7 +1,8 @@
-"""Consumer for the SQS status-updates FIFO queue (A3 flows 3, 5 and 6).
+"""Consumer for the SQS status-updates FIFO queue (A3 flows 3, 4, 5 and 6).
 
 The Lambda validator (cfn/3-events.yaml) puts one message per valid CSV row on the
-queue. This worker long-polls the queue and applies each message with the same
+queue, and the web UI / API put operator milestones on it (flow 4,
+services.send_milestone_to_queue). This worker long-polls the queue and applies each message with the same
 business rules as the web app, so the idempotency key, status transitions and
 history behave exactly as they do for UI and API updates.
 
@@ -47,6 +48,8 @@ def apply_message(msg):
     event_time = services.parse_time(str(msg.get("event_time") or "")[:19])
     depot = str(msg.get("depot") or msg.get("origin_depot") or "").strip()
     note = msg.get("note") or (f"Imported from {msg['batch']} via SQS" if msg.get("batch") else None)
+    # CSV rows from the Lambda have no source -> "sqs"; UI/API updates (flow 4) -> "ui-sqs" / "api-sqs"
+    source = f"{str(msg['source'])[:12]}-sqs" if msg.get("source") else SOURCE
 
     if services.outage_enabled():
         raise services.SimulatedOutage("Database write failed (simulated outage)")
@@ -56,7 +59,7 @@ def apply_message(msg):
         if status not in ("CREATED", "DISPATCHED"):
             raise services.TransitionError(f"new shipment {ref} cannot start at {status}")
         created_at = event_time if status == "CREATED" else event_time - timedelta(minutes=1)
-        shipment = services.create_shipment(msg, event_time=created_at, source=SOURCE, ref=ref)
+        shipment = services.create_shipment(msg, event_time=created_at, source=source, ref=ref)
         if status == "CREATED":
             db.session.commit()
             return "recorded"
@@ -66,7 +69,7 @@ def apply_message(msg):
             return "duplicate"
         raise services.TransitionError(f"{ref} already exists")
 
-    _, created = services.record_milestone(shipment, status, depot, note, event_time, source=SOURCE)
+    _, created = services.record_milestone(shipment, status, depot, note, event_time, source=source)
     db.session.commit()
     return "recorded" if created else "duplicate"
 

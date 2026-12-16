@@ -1,6 +1,7 @@
 """Business rules: status transitions, idempotent milestone writes, CSV import, retry queue."""
 import csv
 import io
+import json
 import re
 from datetime import datetime, timedelta
 from decimal import Decimal, InvalidOperation
@@ -144,12 +145,59 @@ def record_milestone(shipment, status, depot, note=None, event_time=None, source
     return m, True
 
 
+def milestone_queue_url():
+    """Queue URL if UI/API milestones should go through SQS (flow 4), else None."""
+    cfg = current_app.config
+    return cfg.get("SQS_QUEUE_URL") if cfg.get("MILESTONES_VIA_SQS") else None
+
+
+def sqs_client():
+    client = current_app.extensions.get("sqs_client")
+    if client is None:
+        import boto3  # only needed on AWS
+        client = current_app.extensions["sqs_client"] = boto3.client("sqs")
+    return client
+
+
+def send_milestone_to_queue(queue_url, shipment, status, depot, note, event_time, source):
+    """Flow 4: check what can be checked now (so the user gets 400/409 at once), then
+    put the update on the FIFO queue for the SQS worker. Returns "sent" or "duplicate"."""
+    status = (status or "").strip().upper()
+    if status not in STATUSES:
+        raise ValidationError(f"Unknown status '{status}'")
+    if depot not in current_app.config["DEPOTS"]:
+        raise ValidationError(f"Unknown depot '{depot}'")
+    key = idempotency_key(shipment.shipment_ref, status, event_time)
+    if Milestone.query.filter_by(idempotency_key=key).first():
+        return "duplicate"
+    if status not in TRANSITIONS[shipment.current_status]:
+        raise TransitionError(f"Cannot move {shipment.shipment_ref} from {shipment.current_status} to {status}")
+    body = {"shipment_ref": shipment.shipment_ref, "status": status, "depot": depot, "note": note or None,
+            "event_time": event_time.isoformat(timespec="seconds"), "idempotency_key": key, "source": source}
+    sqs_client().send_message(QueueUrl=queue_url, MessageBody=json.dumps(body),
+                              MessageGroupId=shipment.shipment_ref, MessageDeduplicationId=key)
+    return "sent"
+
+
 def submit_milestone(ref, status, depot, note=None, event_time=None, source="ui"):
-    """Entry point used by the UI/API: on failure the update is parked in the retry queue."""
+    """Entry point used by the UI/API.
+
+    With SQS configured (flow 4) the update is sent to the queue and applied by the
+    SQS worker ("sent", HTTP 202). Without it, or if SQS cannot be reached, it is
+    written directly, and parked in the retry queue if the database write fails.
+    """
     shipment = Shipment.query.filter_by(shipment_ref=ref).first()
     if not shipment:
         raise ValidationError(f"Shipment {ref} not found")
     event_time = event_time or utcnow()
+    queue_url = milestone_queue_url()
+    if queue_url:
+        try:
+            return send_milestone_to_queue(queue_url, shipment, status, depot, note, event_time, source)
+        except (ValidationError, TransitionError):
+            raise
+        except Exception as exc:  # noqa: BLE001 - SQS unreachable: fall back to the direct write
+            current_app.logger.warning("SQS send failed, writing directly: %s", exc)
     try:
         m, created = record_milestone(shipment, status, depot, note, event_time, source)
         db.session.commit()

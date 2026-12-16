@@ -1,4 +1,4 @@
-"""SQS consumer tests (A3 flows 3, 5 and 6) using an in-memory fake queue, so no AWS is needed."""
+"""SQS tests (A3 flows 3, 4, 5 and 6) using an in-memory fake queue, so no AWS is needed."""
 import json
 import os
 import sys
@@ -16,11 +16,19 @@ ROW = {"shipment_ref": "SHP-000900", "customer_name": "Test Customer", "origin_d
 class FakeSQS:
     """Just enough of the boto3 SQS client for the worker."""
 
-    def __init__(self, bodies):
-        self.messages = [{"Body": json.dumps(b), "ReceiptHandle": f"rh-{i}",
-                          "Attributes": {"MessageGroupId": b.get("shipment_ref"), "ApproximateReceiveCount": "1"}}
-                         for i, b in enumerate(bodies)]
-        self.deleted, self.visibility = [], {}
+    def __init__(self, bodies=()):
+        self.messages, self.deleted, self.visibility, self.sent = [], [], {}, []
+        for b in bodies:
+            self._add(json.dumps(b), b.get("shipment_ref"))
+
+    def _add(self, body, group):
+        self.messages.append({"Body": body, "ReceiptHandle": f"rh-{len(self.messages)}",
+                              "Attributes": {"MessageGroupId": group, "ApproximateReceiveCount": "1"}})
+
+    def send_message(self, QueueUrl, MessageBody, MessageGroupId, MessageDeduplicationId):
+        self.sent.append({"group": MessageGroupId, "dedup": MessageDeduplicationId})
+        self._add(MessageBody, MessageGroupId)
+        return {"MessageId": f"m-{len(self.sent)}"}
 
     def receive_message(self, **kw):
         live = [m for m in self.messages if m["ReceiptHandle"] not in self.deleted]
@@ -124,3 +132,61 @@ def test_tc15_lambda_validator_then_worker_matches_web_import(app):
     assert totals["recorded"] == 21
     assert len(sqs.messages) == 1 and "DELIVERED" in sqs.messages[0]["Body"]
     assert Shipment.query.count() == 12
+
+
+# ---------------------------------------------------------------- flow 4: UI/API -> SQS -> worker
+@pytest.fixture()
+def queued(app):
+    """Turn on flow 4 with a fake SQS client and one shipment in CREATED."""
+    sqs = FakeSQS()
+    app.config["SQS_QUEUE_URL"] = "https://example/q.fifo"
+    app.extensions["sqs_client"] = sqs
+    services.create_shipment(ROW, ref="SHP-000900")
+    services.db.session.commit()
+    return sqs
+
+
+def test_tc16_api_milestone_goes_through_sqs(client, queued):
+    r = client.post("/api/milestones", json={"shipment_ref": "SHP-000900", "status": "DISPATCHED",
+                                              "depot": "DEP-A", "event_time": "2026-11-28T09:00:00"})
+    assert r.status_code == 202 and r.get_json() == {"result": "sent"}
+    assert queued.sent == [{"group": "SHP-000900", "dedup": "SHP-000900:DISPATCHED:20261128T090000"}]
+    assert Shipment.query.filter_by(shipment_ref="SHP-000900").one().current_status == "CREATED"  # not yet
+
+    assert poll(queued)["recorded"] == 1                          # the worker applies it
+    s = Shipment.query.filter_by(shipment_ref="SHP-000900").one()
+    assert s.current_status == "DISPATCHED"
+    assert [m.source for m in s.milestones if m.status == "DISPATCHED"] == ["api-sqs"]
+
+
+def test_tc17_flow4_rejects_bad_updates_before_queueing(client, queued):
+    bad = client.post("/api/milestones", json={"shipment_ref": "SHP-000900", "status": "DELIVERED", "depot": "DEP-A"})
+    assert bad.status_code == 409
+    unknown = client.post("/api/milestones", json={"shipment_ref": "SHP-000900", "status": "DISPATCHED",
+                                                  "depot": "NOWHERE"})
+    assert unknown.status_code == 400
+    created_key = Milestone.query.one().event_time.isoformat(timespec="seconds")
+    dup = client.post("/api/milestones", json={"shipment_ref": "SHP-000900", "status": "CREATED",
+                                              "depot": "DEP-A", "event_time": created_key})
+    assert dup.status_code == 200 and dup.get_json() == {"result": "duplicate"}
+    assert queued.sent == []                                      # nothing invalid reaches the queue
+
+
+def test_tc18_flow4_outage_and_sqs_down(app, client, queued):
+    # Database outage: the update still gets 202, waits on the queue and is applied after recovery.
+    services.set_outage(True)
+    r = client.post("/shipments/SHP-000900/milestones",
+                    data={"status": "DISPATCHED", "depot": "DEP-A", "event_time": "2026-11-28T09:00"})
+    assert r.status_code == 302 and len(queued.sent) == 1
+    assert poll(queued)["retry"] == 1 and queued.deleted == []
+    services.set_outage(False)
+    assert poll(queued)["recorded"] == 1
+
+    # SQS unreachable: fall back to writing directly (201), nothing lost.
+    def broken(**kw):
+        raise ConnectionError("SQS endpoint unreachable")
+    queued.send_message = broken
+    r = client.post("/api/milestones", json={"shipment_ref": "SHP-000900", "status": "IN_TRANSIT",
+                                              "depot": "DEP-A", "event_time": "2026-11-28T10:00:00"})
+    assert r.status_code == 201
+    assert Shipment.query.filter_by(shipment_ref="SHP-000900").one().current_status == "IN_TRANSIT"

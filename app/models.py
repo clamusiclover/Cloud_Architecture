@@ -72,7 +72,7 @@ class Milestone(db.Model):
     depot = db.Column(db.String(20), nullable=False)
     note = db.Column(db.String(255))
     event_time = db.Column(db.DateTime, nullable=False, index=True)
-    source = db.Column(db.String(20), nullable=False, default="ui")  # ui | import | api | retry
+    source = db.Column(db.String(20), nullable=False, default="ui")  # ui | import | api | retry | sqs | ui-sqs | api-sqs
     idempotency_key = db.Column(db.String(120), unique=True, nullable=False)
     recorded_at = db.Column(db.DateTime, nullable=False, default=utcnow)
 

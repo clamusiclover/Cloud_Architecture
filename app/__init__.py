@@ -23,6 +23,10 @@ def create_app(test_config=None):
         RETRY_MAX_ATTEMPTS=5,
         DEPOTS=["DEP-A", "DEP-B", "DEP-C", "HQ-CENTRAL"],
         CATEGORIES=["Parcel", "Pallet", "Container", "Cold chain", "Bulky"],
+        # Flow 4: when a queue URL is set (EC2 .env), UI/API milestones go to SQS and the
+        # SQS worker writes them. Unset locally, so updates are written straight to the DB.
+        SQS_QUEUE_URL=os.environ.get("SQS_QUEUE_URL") or None,
+        MILESTONES_VIA_SQS=os.environ.get("MILESTONES_VIA_SQS", "on").lower() not in ("off", "0", "false"),
     )
     if test_config:
         app.config.update(test_config)

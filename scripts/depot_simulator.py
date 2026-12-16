@@ -77,7 +77,7 @@ def burst(url, count, depot):
         results[f"dispatch {code}"] = results.get(f"dispatch {code}", 0) + 1
     took = time.time() - t0
     print(f"{2 * count} requests in {took:.1f}s ({2 * count / took:.0f} req/s) -> {results}")
-    print("Codes: 201 recorded, 202 queued for retry, 400/409 rejected")
+    print("Codes: 201 recorded, 202 sent to SQS or queued for retry, 400/409 rejected")
 
 
 if __name__ == "__main__":

@@ -248,6 +248,8 @@ def milestone_add(ref):
                                            request.form.get("note"), event_time)
         msg = {"recorded": ("Milestone recorded.", "ok"),
                "duplicate": ("Duplicate update ignored (already recorded).", "warn"),
+               "sent": ("Update sent to the queue. It appears in the history within a few seconds "
+                        "(refresh the page).", "ok"),
                "queued": ("Database unavailable - update saved to the retry queue.", "warn")}[result]
         flash(*msg)
     except (services.ValidationError, services.TransitionError) as exc:
