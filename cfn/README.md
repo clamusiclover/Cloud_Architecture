@@ -1,6 +1,6 @@
 # CloudFormation – A3 Learner Lab stack
 
-The whole A3 build as six CloudFormation stacks (0–5), one file per area, so each member owns their own file. Stack 0 holds the KMS key and stays up between sessions; stacks 1–5 are deleted and rebuilt every session. Values (CIDRs, security groups, sizes, names) follow [docs/TEAM_PLAN.md](../docs/TEAM_PLAN.md).
+The whole A3 build as CloudFormation stacks 0–5, plus an optional stretch stack 6, one file per area, so each member owns their own file. Stack 0 holds the KMS key and stays up between sessions; stacks 1–6 are deleted and rebuilt every session. Values (CIDRs, security groups, sizes, names) follow [docs/TEAM_PLAN.md](../docs/TEAM_PLAN.md).
 
 | # | File | Owner | Creates | Needs |
 | --- | --- | --- | --- | --- |
@@ -10,6 +10,7 @@ The whole A3 build as six CloudFormation stacks (0–5), one file per area, so e
 | 3 | [3-events.yaml](3-events.yaml) | Member 3 | S3 import bucket (versioning, **SSE-KMS**), Lambda CSV validator ★, SQS FIFO queue + DLQ ★ (**SSE-KMS**), SNS email ★, DLQ alarm, CloudTrail ★ | 0 |
 | 4 | [4-compute.yaml](4-compute.yaml) | Member 1 | Launch template (AL2023, t3.micro, LabInstanceProfile, installs the app, **reads the DB password from Secrets Manager**), ALB ★ + target group (/health), ASG ★ min 2 / max 3, CPU 60%; **NEW:** WAF ★ web ACL on the ALB (rate limit per IP, AWS Common Rule Set, Known Bad Inputs) | 1, 2, 3 |
 | 5 | [5-monitoring.yaml](5-monitoring.yaml) | Member 3 | CloudWatch dashboard, alarms (5xx, unhealthy hosts, CPU, Lambda errors) → SNS; **NEW:** AWS Backup ★ plan (daily RDS backup, 1-day retention) into a KMS-encrypted vault | 0, 2, 3, 4 |
+| 6 | [6-replica.yaml](6-replica.yaml) | Member 3 | **STRETCH, us-west-2:** DR VPC 10.1.0.0/16 (2 private subnets, no internet route), encrypted RDS db.t3.micro cross-Region read replica of the primary. Only with `STRETCH=true` | 0 (in us-west-2), 2 |
 
 Stacks share IDs through exports named `logistics-poc-*` (for example `logistics-poc-VpcId`) and read them with `!ImportValue`. ★ = needs lecturer confirmation (see TEAM_PLAN.md).
 
@@ -26,6 +27,8 @@ Stacks share IDs through exports named `logistics-poc-*` (for example `logistics
    **First deploy after this change:** run `bash cfn/delete.sh` first if an older stack 2 still exists. RDS encryption can only be set when the instance is created, and the fixed instance name stops CloudFormation from replacing it in place.
 4. Confirm the SNS subscription email, then open the **App URL** it prints. The instances need about 5 minutes on first boot.
 
+**Stretch (optional):** `STRETCH=true bash cfn/deploy.sh` also deploys stack 0 and stack 6 in us-west-2: a KMS key there and the cross-Region read replica. It adds about 15 minutes and about $0.02/h. To show the DR idea before deleting it, promote the replica: `aws rds promote-read-replica --region us-west-2 --db-instance-identifier logistics-poc-db-replica`.
+
 Test only your own part in your own lab with `ONLY`, for example `ONLY="0 1 2" bash cfn/deploy.sh` (Member 2 needs the key and the network first).
 
 ## Delete (every session)
@@ -36,7 +39,7 @@ bash cfn/delete.sh
 
 It deletes the AWS Backup recovery points, then stacks 5 → 1, emptying the versioned S3 buckets on the way, and force-deletes any DB secret left in its recovery window. RDS is deleted **without** a final snapshot; take one by hand first if you need it. **Stack 0 (the KMS key) is kept**, because a key can't be deleted at once (7-day minimum wait) and creating a new one every session would pile up keys. At the very end of the project run `DELETE_KMS=true bash cfn/delete.sh`. Then fill in the cost log.
 
-Stretch resources (VPN, anything in us-west-2) are not in these stacks. Delete them **before** running the script; see [docs/A3/learner_lab_workload.md](../docs/A3/learner_lab_workload.md).
+The stretch read replica (stack 6 in us-west-2) is deleted first, so the primary can go cleanly. Costs and cleanup rules: [docs/A3/learner_lab_workload.md](../docs/A3/learner_lab_workload.md).
 
 ## Check templates before pushing (free, no AWS)
 
@@ -127,6 +130,7 @@ aws backup list-backup-jobs --by-backup-vault-name logistics-poc-vault
 | AWS Backup (or LabRole can't be used by it) | `ENABLE_BACKUP=false bash cfn/deploy.sh`; show the RDS automated backup and a manual snapshot |
 | KMS key creation | Remove stack 0 and the `KmsKeyArn` imports; S3/SQS go back to SSE-S3 / SQS-managed keys, RDS to the default `aws/rds` key |
 | Secrets Manager | Put the old `DBPassword` NoEcho parameter back in stacks 2 and 4 (see git history) |
+| Cross-Region read replica | Don't set `STRETCH`; describe the DR copy as design-only |
 | SNS email | Leave the alert email empty; show the alarm state in the console |
 | ALB + ASG | Skip stack 4/5 and launch one EC2 by hand with [deploy/user-data.sh](../deploy/user-data.sh) and an Elastic IP |
 | Lambda / SQS | Remove them from stack 3; use the app's Import page and `retry_queue` (already built) |

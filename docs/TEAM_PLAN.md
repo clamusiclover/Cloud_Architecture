@@ -304,13 +304,11 @@ Do all writing and coding first, at zero cloud cost. Run things in the Learner L
 | KMS customer-managed key (NEW) | Encrypting S3, RDS, SQS, secret, backup vault | AWS-managed keys (SSE-S3, `aws/rds`, SQS-managed) |
 | Secrets Manager (NEW) | Generated DB password, read by EC2 at boot | NoEcho `DBPassword` parameter (previous version) |
 | AWS Backup (NEW) | Daily RDS backup plan | `ENABLE_BACKUP=false`; RDS automated backup + manual snapshot |
-| Site-to-Site VPN + us-west-2 depot VPC (stretch) | Hybrid link demo with a Libreswan EC2 | Laptop test harness only |
-| RDS cross-Region read replica (stretch) | DR demo | Snapshot copy described as design-only |
+| RDS cross-Region read replica (stretch, `STRETCH=true`) | DR demo in us-west-2 | Snapshot copy described as design-only |
 
 **Cleanup checklist** (after every session, and finally after the demo)
 
-- [ ] Delete stretch resources first: RDS read replica, VPN connection, customer gateway, VPN gateway, Libreswan EC2 + Elastic IP, depot VPC (us-west-2)
-- [ ] Run `bash cfn/delete.sh` (deletes Backup recovery points, stacks 5 → 1, leftover DB secret; keeps the KMS key stack 0)
+- [ ] Run `bash cfn/delete.sh` (deletes the us-west-2 read replica stack 6 first, then Backup recovery points, stacks 5 → 1, leftover DB secret; keeps the KMS key stack 0)
 - [ ] Delete the CloudFormation stack (or the ASG, ALB, target group and launch template by hand)
 - [ ] Terminate any EC2 instances still running; release Elastic IPs
 - [ ] Delete the RDS instance (take a final snapshot only if needed, and delete it at the very end)

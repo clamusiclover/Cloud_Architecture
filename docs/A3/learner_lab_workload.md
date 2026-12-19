@@ -6,7 +6,7 @@ Figure: `docs/A3/diagrams/fig_a3_learner_lab.png` (editable source: `fig_a3_lear
 
 ## 1. Workload table
 
-Status key: **In cfn** = in the CloudFormation templates (`cfn/0-kms.yaml` to `cfn/5-monitoring.yaml`), linted with cfn-lint but not yet deployed in the lab. **Optional** = stretch, build only if time allows (not in the templates).
+Status key: **In cfn** = in the CloudFormation templates (`cfn/0-kms.yaml` to `cfn/6-replica.yaml`), linted with cfn-lint but not yet deployed in the lab. **Stretch** = optional, deployed only with `STRETCH=true bash cfn/deploy.sh`.
 
 ### Core build (us-east-1)
 
@@ -42,14 +42,13 @@ Status key: **In cfn** = in the CloudFormation templates (`cfn/0-kms.yaml` to `c
 
 | Component | Service / size | Qty | Region | ~$/hour | Owner | Status |
 | --- | --- | --- | --- | --- | --- | --- |
-| VPN gateway + customer gateway (no charge) and Site-to-Site VPN connection, 2 IPsec tunnels | Site-to-Site VPN | 1 | us-east-1 ↔ us-west-2 | 0.0500 | M1 | Optional |
-| Simulated Depot A VPC 192.168.21.0/24 (Depot A's range in A2 Figure 2; no overlap with 10.0.0.0/16) | VPC + IGW | 1 | us-west-2 | 0.0000 | M1 | Optional |
-| Libreswan customer gateway + depot simulator | EC2 t3.micro | 1 | us-west-2 | 0.0104 | M1 | Optional |
-| Libreswan public IP | Elastic IP (billed even while the instance is stopped) | 1 | us-west-2 | 0.0050 | M1 | Optional |
-| Libreswan root volume | EBS 8 GB gp2 | 1 | us-west-2 | 0.0011 | M1 | Optional |
-| Cross-Region read replica | RDS MySQL db.t3.micro + gp2 20 GB | 1 | us-west-2 | 0.0202 | M3 | Optional |
-| Key for the encrypted replica | KMS CMK (an encrypted cross-Region replica needs a key in the target Region) | 1 | us-west-2 | 0.0014 | M3 | Optional |
-| **STRETCH subtotal** | | | | **≈ 0.088** | | |
+| DR VPC 10.1.0.0/16, 2 private subnets (2a/2b), no internet route, replica SG with no inbound rules | VPC | 1 | us-west-2 | 0.0000 | M3 | In cfn (stack 6) |
+| Cross-Region read replica of the primary | RDS MySQL db.t3.micro + gp2 20 GB, encrypted | 1 | us-west-2 | 0.0202 | M3 | In cfn (stack 6) |
+| Key for the encrypted replica | KMS CMK (an encrypted cross-Region replica needs a key in the target Region) | 1 | us-west-2 | 0.0014 | M3 | In cfn (stack 0 in us-west-2) |
+| Replication traffic | Cross-Region data transfer, $0.02/GB, a few MB of synthetic data | – | us-east-1 → us-west-2 | <0.0001 | M3 | – |
+| **STRETCH subtotal** | | | | **≈ 0.022** | | |
+
+The Learner Lab build has no Site-to-Site VPN: the simulated-depot VPN was dropped from the A3 scope. The VPN stays in the A2 design (VPN CloudHub to HQ and the depots); A3 only doesn't demonstrate it.
 
 ### Totals against the $50 budget
 
@@ -57,9 +56,9 @@ Status key: **In cfn** = in the CloudFormation templates (`cfn/0-kms.yaml` to `c
 | --- | --- | --- | --- |
 | Core only | 0.100 | 2.39 | ≈ 500 |
 | Core + NEW | 0.113 | 2.71 | ≈ 440 |
-| Core + NEW + STRETCH (everything running) | **0.201** | 4.83 | ≈ 250 |
+| Core + NEW + STRETCH (everything running) | **0.135** | 3.23 | ≈ 370 |
 | Load-test peak: ASG at 3 instances | +0.017 on top | | |
-| **Left up after the session ends** (EC2 stopped; ALB, RDS, VPN, EIP, replica, WAF and keys still billing) | **≈ 0.152** | **3.65** | ≈ 330 |
+| **Left up after the session ends** (EC2 stopped; ALB, both RDS instances, WAF and keys still billing) | **≈ 0.096** | **2.30** | ≈ 520 |
 
 **Planned spend for the project**
 
@@ -67,20 +66,20 @@ Status key: **In cfn** = in the CloudFormation templates (`cfn/0-kms.yaml` to `c
 | --- | --- | --- | --- |
 | Smoke test | 2 | Core | $0.20 |
 | Build and test NEW services | 2 × 3 | Core + NEW | $0.68 |
-| Build and test stretch | 2 × 3 | Everything | $1.21 |
-| Evidence screenshots + backup demo video | 4 | Everything | $0.80 |
-| Presentation day | 3 | Everything | $0.60 |
+| Build and test the read replica | 3 | Everything | $0.40 |
+| Evidence screenshots + backup demo video | 4 | Everything | $0.54 |
+| Presentation day | 3 | Everything | $0.40 |
 | KMS keys kept between sessions (2 keys × about 2 months) | | | $4.00 |
-| **Planned total** | 21 h of running time | | **≈ $7.50 (15% of $50)** |
+| **Planned total** | 18 h of running time | | **≈ $6.20 (12% of $50)** |
 
-The danger isn't the running cost. It's what stays up when nobody is using it: **forgetting to clean up for one week costs about $25, half the budget.** That's what the rules below are for.
+The danger isn't the running cost. It's what stays up when nobody is using it: **forgetting to clean up for one week costs about $16, a third of the budget.** That's what the rules below are for.
 
 ## 2. Cleanup rules
 
 ### What the lab does and doesn't do at session end
 
-- **EC2 instances are stopped at session end and restart at the next session start.** That stops compute billing only. The EBS volumes, the Libreswan Elastic IP and the ALB keep billing.
-- **RDS (primary and replica), the Site-to-Site VPN connection and everything in us-west-2 are not stopped.** They bill 24/7 until deleted.
+- **EC2 instances are stopped at session end and restart at the next session start.** That stops compute billing only. The EBS volumes and the ALB keep billing.
+- **RDS (primary and replica) and everything in us-west-2 are not stopped.** They bill 24/7 until deleted.
 - The ALB, WAF web ACL, KMS keys, Secrets Manager secret and Backup recovery points also keep billing; nothing in the lab stops them.
 
 So **"End lab" is not cleanup.** Delete with the scripts before ending every session.
@@ -89,31 +88,24 @@ So **"End lab" is not cleanup.** Delete with the scripts before ending every ses
 
 Owner: whoever ran the session. M3 checks the cost log.
 
-Delete in this order: dependencies first, or the deletes fail.
-
-1. **Stretch, us-west-2 first**
-   - Delete the RDS read replica, skipping the final snapshot.
-   - Delete the VPN connection, then the customer gateway.
-   - Detach and delete the VPN gateway.
-   - Terminate the Libreswan EC2 and **release its Elastic IP**.
-   - Delete the depot VPC.
-2. **`bash cfn/delete.sh`** does the rest in the right order:
+1. **`bash cfn/delete.sh`** deletes everything in the right order (dependencies first, or the deletes fail):
+   - It deletes the stretch read replica stack (stack 6, us-west-2) first, if it exists. If the primary went first, the replica would be left behind as a standalone database that keeps billing.
    - It deletes every AWS Backup recovery point in the vault first. A vault with recovery points can't be deleted, and recovery points made by Backup are **not** deleted with the RDS instance (they are a separate bill).
    - It then deletes stacks 5 → 1, emptying the versioned buckets on the way. The backup plan and vault go with stack 5; the WAF web ACL, ALB and ASG with stack 4; RDS and the DB secret with stack 2.
    - Finally it force-deletes any DB secret left in its recovery window. The secret has a generated name, so a leftover never blocks the next deploy.
    - It keeps stack 0 (the KMS key); see Rule 2.
-3. **Leftover sweep.** Check each Region with:
-   - `aws ec2 describe-addresses` (unattached EIPs)
-   - `aws ec2 describe-volumes --filters Name=status,Values=available`
+2. **Leftover sweep.** Check both us-east-1 and us-west-2 with:
    - `aws rds describe-db-instances` and `describe-db-snapshots`
-   - `aws ec2 describe-vpn-connections`
+   - `aws ec2 describe-volumes --filters Name=status,Values=available`
+   - `aws ec2 describe-addresses` (unattached Elastic IPs)
    - `aws elbv2 describe-load-balancers`
-4. **Cost log:** date, member, Region, resources and sizes, start and end time, lab budget before and after, cleanup done yes/no.
+   - `aws cloudformation list-stacks --stack-status-filter DELETE_FAILED`
+3. **Cost log:** date, member, Region, resources and sizes, start and end time, lab budget before and after, cleanup done yes/no.
 
 ### Rule 2: keep the KMS keys as their own stack; delete them only at the end
 
 - A KMS key can't be deleted immediately: deletion is scheduled with a waiting period of 7 to 30 days.
-- A new key every session would pile up keys waiting for deletion. So the key has its own stack, `cfn/0-kms.yaml`, which the other stacks import as `logistics-poc-KmsKeyArn`. This costs about $1 per key per month. Deploy the same template in us-west-2 only if you build the stretch replica.
+- A new key every session would pile up keys waiting for deletion. So the key has its own stack, `cfn/0-kms.yaml`, which the other stacks import as `logistics-poc-KmsKeyArn`. This costs about $1 per key per month. `STRETCH=true` deploys the same template in us-west-2 for the replica's key.
 - At the end of the project run `DELETE_KMS=true bash cfn/delete.sh`. That schedules deletion with the minimum 7-day window, **after** every RDS instance, snapshot, bucket and queue that uses the key is gone.
 
 ### Rule 3: never stop when you can delete
@@ -121,11 +113,11 @@ Delete in this order: dependencies first, or the deletes fail.
 - A stopped RDS instance still bills for storage, and AWS starts it again automatically after 7 days.
 - Redeploying from CloudFormation takes about 15–20 minutes, mostly waiting for RDS. That's cheaper and safer than leaving anything stopped.
 
-### Rule 4: the stretch only runs when someone is watching it
+### Rule 4: the replica only runs when someone is watching it
 
-- Build the VPN and the replica at the start of a session and delete them in the same session. Never leave them overnight. Together they are about $0.07/h, or $1.70 a day, of the idle cost.
-- Each new session gets a new Elastic IP, so the customer gateway and VPN connection are rebuilt each time, with new tunnel addresses and pre-shared keys.
-- Script it (`scripts/stretch_up.sh` / `stretch_down.sh`) instead of clicking through the console.
+- Deploy it with `STRETCH=true bash cfn/deploy.sh` in a session where you need it (replica evidence, presentation day). It takes about 15 extra minutes, because RDS copies a snapshot across Regions first.
+- Never leave it overnight: it is about $0.02/h, or $0.50 a day, of the idle cost, and it keeps the primary from being deleted cleanly.
+- Evidence: the replica in the us-west-2 RDS console, the replica-lag widget on the dashboard, and a shipment written through the app that appears on the replica. To show the DR idea, promote the replica (`aws rds promote-read-replica --region us-west-2 --db-instance-identifier logistics-poc-db-replica`) at the end of the session, just before deleting it.
 
 ### Rule 5: final cleanup after the demo
 
@@ -133,7 +125,7 @@ Do this as one task, owned by M3 with M1:
 
 - Run Rule 1, using `DELETE_KMS=true bash cfn/delete.sh`.
 - Delete any final RDS snapshots.
-- Delete the us-west-2 key stack too, if you deployed one.
+- `DELETE_KMS=true` also removes the us-west-2 key stack.
 - Delete the CloudWatch log groups.
 - Check both Regions in Billing / Cost Explorer the next day.
 - Close the cost log with the final remaining budget.
@@ -143,14 +135,14 @@ Do this as one task, owned by M3 with M1:
 1. **AWS Backup needs an IAM role.**
    - LabRole may not trust `backup.amazonaws.com`, and the lab can't create roles.
    - Fallback: the RDS automated backups already on in stack 2 (`BackupRetentionPeriod: 1`), plus a manual snapshot as evidence.
-2. **WAF, KMS key creation, Secrets Manager, VPN gateways and cross-Region read replicas.**
+2. **WAF, KMS key creation, Secrets Manager and cross-Region read replicas.**
    - None of these are on the brief's list of allowed services. Get the lecturer's confirmation in writing, as for the other ★ services.
 3. **LabRole permissions for the EC2 instances.** They must be allowed `secretsmanager:GetSecretValue` and `kms:Decrypt`; check this before switching the app over.
 4. **The lab-session behaviour above.**
    - It is written as you described it. It could not be checked from here against the lab readme.
-   - If RDS turns out to be stopped at session end, the idle cost falls by about $0.02/h, but Rule 3 still applies.
+   - If RDS turns out to be stopped at session end, the idle cost falls by about $0.02/h per RDS instance, but Rule 3 still applies.
 
-## 4. What changed in the templates for the NEW services
+## 4. What changed in the templates for the NEW services and the stretch
 
 | Stack | Change |
 | --- | --- |
@@ -159,6 +151,7 @@ Do this as one task, owned by M3 with M1:
 | `3-events.yaml` | The import bucket uses SSE-KMS with an S3 Bucket Key (fewer KMS calls). Both FIFO queues use SSE-KMS. The CloudTrail bucket stays on SSE-S3: using the key there would need a CloudTrail statement in the key policy, for no demo value. |
 | `4-compute.yaml` | The boot script reads the secret through LabRole with shell tracing off, writes it only to `.env` (mode 600), and then unsets the variables. Before this, the password sat in plain text in the launch template user data, where anyone allowed to read instance attributes could see it. Also adds the WAF web ACL (rate limit per IP, default 2,000 per 5 minutes; Common Rule Set with the 8 KB body rule set to count; Known Bad Inputs), attached to the ALB. `EnableWaf` / `WafRateLimit` parameters. |
 | `5-monitoring.yaml` | Backup vault encrypted with the key, a daily 03:00 UTC plan with 1-day retention, and a selection for the RDS instance using LabRole. `EnableBackup` parameter. |
-| `deploy.sh` / `delete.sh` | Stack 0 is deployed first, and there's no password prompt. Deletion empties the backup vault, force-deletes a leftover secret and keeps the key unless `DELETE_KMS=true`. |
+| `6-replica.yaml` (new, stretch) | Deployed in us-west-2: DR VPC 10.1.0.0/16 with private subnets 10.1.11.0/24 (2a) and 10.1.12.0/24 (2b), a DB subnet group, a security group with no inbound rules, and an encrypted db.t3.micro read replica of the us-east-1 primary. The dashboard in stack 5 gained a replica-lag widget for us-west-2. |
+| `deploy.sh` / `delete.sh` | Stack 0 is deployed first, and there's no password prompt. `STRETCH=true` adds stack 0 and stack 6 in us-west-2. Deletion removes stack 6 first, empties the backup vault, force-deletes a leftover secret and keeps the key(s) unless `DELETE_KMS=true`. |
 
-**Network: no change.** No new subnets, routes or security-group rules. WAF attaches to the existing ALB, and EC2 reaches Secrets Manager and KMS through the internet gateway, the same way it already reaches S3 and SQS. Only the stretch VPN changes the network (VPN gateway, route propagation, a second VPC).
+**Network.** No change to the us-east-1 network: no new subnets, routes or security-group rules. WAF attaches to the existing ALB, and EC2 reaches Secrets Manager and KMS through the internet gateway, the same way it already reaches S3 and SQS. The only addition is the stretch DR VPC in us-west-2, which holds just the replica: private subnets only, no internet gateway, nothing connected to it. Replication runs inside RDS, so the two VPCs don't need to be connected.

@@ -176,6 +176,11 @@ Resources:
                   "metrics": [
                     ["AWS/RDS", "CPUUtilization", "DBInstanceIdentifier", "${Db}"],
                     ["AWS/RDS", "DatabaseConnections", "DBInstanceIdentifier", "${Db}", {"yAxis": "right"}]
+                  ]}},
+                {"type": "metric", "x": 0, "y": 18, "width": 24, "height": 6, "properties": {
+                  "title": "STRETCH: read replica lag in us-west-2, seconds (empty unless STRETCH=true)", "region": "us-west-2", "stat": "Maximum", "period": 60,
+                  "metrics": [
+                    ["AWS/RDS", "ReplicaLag", "DBInstanceIdentifier", "${ProjectName}-db-replica"]
                   ]}}
               ]
             }
