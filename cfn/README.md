@@ -1,14 +1,15 @@
 # CloudFormation – A3 Learner Lab stack
 
-The whole A3 build as five CloudFormation stacks, one file per area, so each member owns their own file. Values (CIDRs, security groups, sizes, names) follow [docs/TEAM_PLAN.md](../docs/TEAM_PLAN.md).
+The whole A3 build as six CloudFormation stacks (0–5), one file per area, so each member owns their own file. Stack 0 holds the KMS key and stays up between sessions; stacks 1–5 are deleted and rebuilt every session. Values (CIDRs, security groups, sizes, names) follow [docs/TEAM_PLAN.md](../docs/TEAM_PLAN.md).
 
 | # | File | Owner | Creates | Needs |
 | --- | --- | --- | --- | --- |
+| 0 | [0-kms.yaml](0-kms.yaml) | Member 1 | **NEW:** customer-managed KMS key + alias `alias/logistics-poc-data` for S3, RDS, SQS, the DB secret and the backup vault. Kept between sessions | – |
 | 1 | [1-network.yaml](1-network.yaml) | Member 1 | VPC 10.0.0.0/16, 2 public + 2 private subnets (1a/1b), IGW, route tables, sg-alb / sg-app / sg-db | – |
-| 2 | [2-data.yaml](2-data.yaml) | Member 2 | DB subnet group, RDS MySQL 8 db.t3.micro, gp2 20 GB, single-AZ, database `logistics` | 1 |
-| 3 | [3-events.yaml](3-events.yaml) | Member 3 | S3 import bucket (versioning, SSE-S3), Lambda CSV validator ★, SQS FIFO queue + DLQ ★, SNS email ★, DLQ alarm, CloudTrail ★ | – |
-| 4 | [4-compute.yaml](4-compute.yaml) | Member 1 | Launch template (AL2023, t3.micro, LabInstanceProfile, installs the app), ALB ★ + target group (/health), ASG ★ min 2 / max 3, CPU 60% | 1, 2, 3 |
-| 5 | [5-monitoring.yaml](5-monitoring.yaml) | Member 3 | CloudWatch dashboard, alarms (5xx, unhealthy hosts, CPU, Lambda errors) → SNS | 2, 3, 4 |
+| 2 | [2-data.yaml](2-data.yaml) | Member 2 | DB subnet group, RDS MySQL 8 db.t3.micro, gp2 20 GB, single-AZ, database `logistics`, **encrypted with the KMS key**; **NEW:** Secrets Manager secret with a generated master password | 0, 1 |
+| 3 | [3-events.yaml](3-events.yaml) | Member 3 | S3 import bucket (versioning, **SSE-KMS**), Lambda CSV validator ★, SQS FIFO queue + DLQ ★ (**SSE-KMS**), SNS email ★, DLQ alarm, CloudTrail ★ | 0 |
+| 4 | [4-compute.yaml](4-compute.yaml) | Member 1 | Launch template (AL2023, t3.micro, LabInstanceProfile, installs the app, **reads the DB password from Secrets Manager**), ALB ★ + target group (/health), ASG ★ min 2 / max 3, CPU 60%; **NEW:** WAF ★ web ACL on the ALB (rate limit per IP, AWS Common Rule Set, Known Bad Inputs) | 1, 2, 3 |
+| 5 | [5-monitoring.yaml](5-monitoring.yaml) | Member 3 | CloudWatch dashboard, alarms (5xx, unhealthy hosts, CPU, Lambda errors) → SNS; **NEW:** AWS Backup ★ plan (daily RDS backup, 1-day retention) into a KMS-encrypted vault | 0, 2, 3, 4 |
 
 Stacks share IDs through exports named `logistics-poc-*` (for example `logistics-poc-VpcId`) and read them with `!ImportValue`. ★ = needs lecturer confirmation (see TEAM_PLAN.md).
 
@@ -20,10 +21,12 @@ Stacks share IDs through exports named `logistics-poc-*` (for example `logistics
    ```bash
    bash cfn/deploy.sh
    ```
-   It asks for an RDS password (letters and digits, 8+ characters) and an alert email, detects your IP for SSH, deploys stacks 1 → 5, and uploads the app (the last commit) to `s3://logistics-poc-imports-<account-id>/app/` before stack 4.
+   It asks for an alert email, detects your IP for SSH, deploys stacks 0 → 5, and uploads the app (the last commit) to `s3://logistics-poc-imports-<account-id>/app/` before stack 4. There is no password prompt any more: Secrets Manager generates the RDS password in stack 2 and each EC2 instance reads it at boot through LabRole.
+
+   **First deploy after this change:** run `bash cfn/delete.sh` first if an older stack 2 still exists. RDS encryption can only be set when the instance is created, and the fixed instance name stops CloudFormation from replacing it in place.
 4. Confirm the SNS subscription email, then open the **App URL** it prints. The instances need about 5 minutes on first boot.
 
-Test only your own part in your own lab with `ONLY`, for example `ONLY="1 2" bash cfn/deploy.sh` (Member 2 needs the network first).
+Test only your own part in your own lab with `ONLY`, for example `ONLY="0 1 2" bash cfn/deploy.sh` (Member 2 needs the key and the network first).
 
 ## Delete (every session)
 
@@ -31,7 +34,9 @@ Test only your own part in your own lab with `ONLY`, for example `ONLY="1 2" bas
 bash cfn/delete.sh
 ```
 
-It deletes stacks 5 → 1 and empties the versioned S3 buckets first. RDS is deleted **without** a final snapshot; take one by hand first if you need it. Then fill in the cost log.
+It deletes the AWS Backup recovery points, then stacks 5 → 1, emptying the versioned S3 buckets on the way, and force-deletes any DB secret left in its recovery window. RDS is deleted **without** a final snapshot; take one by hand first if you need it. **Stack 0 (the KMS key) is kept**, because a key can't be deleted at once (7-day minimum wait) and creating a new one every session would pile up keys. At the very end of the project run `DELETE_KMS=true bash cfn/delete.sh`. Then fill in the cost log.
+
+Stretch resources (VPN, anything in us-west-2) are not in these stacks. Delete them **before** running the script; see [docs/A3/learner_lab_workload.md](../docs/A3/learner_lab_workload.md).
 
 ## Check templates before pushing (free, no AWS)
 
@@ -45,7 +50,9 @@ cfn-lint cfn/*.yaml
 - No IAM resources are created. EC2 uses `LabInstanceProfile`, Lambda uses `LabRole` (the Lab blocks creating roles).
 - No NAT gateway: EC2 sits in the public subnets with a public IP, but sg-app only accepts port 80 from sg-alb (and SSH from your IP). RDS stays in the private subnets with no internet route.
 - The S3 bucket name ends with the account ID (`logistics-poc-imports-<account-id>`), because bucket names are global and `logistics-poc-imports` may already be taken.
-- The DB password is passed as a `NoEcho` parameter, but it ends up in the EC2 user data and `/opt/logitrack/.env`. Acceptable for the PoC with synthetic data; A2 uses Secrets Manager instead.
+- The DB password lives in Secrets Manager (encrypted with the KMS key). It is no longer in the stack parameters or the EC2 user data. The boot script reads it with LabRole, with shell tracing switched off so it doesn't reach the cloud-init log, and writes it only to `/opt/logitrack/.env` (mode 600). Rotation isn't set up: it needs a rotation Lambda, and the app reads the password only at boot.
+- The ALB has an AWS WAF web ACL. The Common Rule Set's 8 KB body-size rule is set to *count*, because the Import page accepts CSV uploads up to 2 MB. Health checks don't pass through WAF.
+- AWS Backup assumes `LabRole`. If backup jobs fail with an IAM or "role cannot be assumed" error, the Lab doesn't let Backup use LabRole: redeploy with `ENABLE_BACKUP=false` and rely on the RDS automated backups plus a manual snapshot.
 
 ## Changes to shared decisions (flagged for the group)
 
@@ -83,6 +90,30 @@ sudo systemctl start logitrack-sqs    # queue drains; check the shipment history
 
 Worker logs: CloudWatch log group `/logistics-poc/app`, stream `<instance-id>/sqs-worker`.
 
+## Evidence for the NEW services
+
+```bash
+# KMS: S3, SQS and RDS all use the customer-managed key
+aws s3api get-bucket-encryption --bucket logistics-poc-imports-$(aws sts get-caller-identity --query Account --output text)
+aws sqs get-queue-attributes --queue-url "$(aws cloudformation describe-stacks --stack-name logistics-poc-3 --query "Stacks[0].Outputs[?OutputKey=='StatusQueueUrl'].OutputValue" --output text)" --attribute-names KmsMasterKeyId
+aws rds describe-db-instances --db-instance-identifier logistics-poc-db --query 'DBInstances[0].[StorageEncrypted,KmsKeyId]'
+
+# Secrets Manager: secret exists; password is not in the launch template user data
+aws secretsmanager describe-secret --secret-id "$(aws cloudformation describe-stacks --stack-name logistics-poc-2 --query "Stacks[0].Outputs[?OutputKey=='DbSecretArn'].OutputValue" --output text)"
+
+# WAF: redeploy stack 4 with a low limit, run the burst, watch 403s and the blocked count in the WAF console
+WAF_RATE_LIMIT=100 ONLY=4 bash cfn/deploy.sh
+python scripts/depot_simulator.py burst --url http://<alb-dns-name> --count 250
+WAF_RATE_LIMIT=2000 ONLY=4 bash cfn/deploy.sh      # put the normal limit back
+
+# AWS Backup: the plan runs at 03:00 UTC, so start an on-demand job for the evidence
+ACCOUNT=$(aws sts get-caller-identity --query Account --output text)
+aws backup start-backup-job --backup-vault-name logistics-poc-vault \
+  --resource-arn arn:aws:rds:us-east-1:$ACCOUNT:db:logistics-poc-db \
+  --iam-role-arn arn:aws:iam::$ACCOUNT:role/LabRole
+aws backup list-backup-jobs --by-backup-vault-name logistics-poc-vault
+```
+
 ## Still to do
 
 - **HTTPS** on the ALB needs a certificate, so the Lab build is HTTP only (sg-alb already allows 443).
@@ -92,6 +123,10 @@ Worker logs: CloudWatch log group `/logistics-poc/app`, stream `<instance-id>/sq
 | ★ Service | What to change |
 | --- | --- |
 | CloudTrail | `ENABLE_CLOUDTRAIL=false bash cfn/deploy.sh` |
+| AWS WAF | `ENABLE_WAF=false bash cfn/deploy.sh` |
+| AWS Backup (or LabRole can't be used by it) | `ENABLE_BACKUP=false bash cfn/deploy.sh`; show the RDS automated backup and a manual snapshot |
+| KMS key creation | Remove stack 0 and the `KmsKeyArn` imports; S3/SQS go back to SSE-S3 / SQS-managed keys, RDS to the default `aws/rds` key |
+| Secrets Manager | Put the old `DBPassword` NoEcho parameter back in stacks 2 and 4 (see git history) |
 | SNS email | Leave the alert email empty; show the alarm state in the console |
 | ALB + ASG | Skip stack 4/5 and launch one EC2 by hand with [deploy/user-data.sh](../deploy/user-data.sh) and an Elastic IP |
 | Lambda / SQS | Remove them from stack 3; use the app's Import page and `retry_queue` (already built) |
