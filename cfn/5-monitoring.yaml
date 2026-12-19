@@ -1,17 +1,69 @@
 AWSTemplateFormatVersion: "2010-09-09"
 Description: >-
-  CT141 Scenario 04 (A3 Learner Lab) - stack 5 of 5: monitoring.
+  CT141 Scenario 04 (A3 Learner Lab) - stack 5 of 5: monitoring and backup.
   Owner: Member 3 (Event Processing & Ops). CloudWatch dashboard (EC2 CPU,
   ALB requests/5xx/healthy hosts, SQS queue + DLQ depth, Lambda, RDS) and
   alarms that notify the SNS ops topic. The DLQ alarm lives in stack 3.
-  Needs stacks 2-4.
+  NEW in A3: an AWS Backup plan that backs up the RDS instance daily into a
+  vault encrypted with the stack 0 KMS key. Needs stacks 0 and 2-4.
 
 Parameters:
   ProjectName:
     Type: String
     Default: logistics-poc
+  EnableBackup:
+    Type: String
+    Default: "true"
+    AllowedValues: ["true", "false"]
+    Description: Set to false if AWS Backup is not allowed or LabRole cannot be used by it.
+  BackupRoleName:
+    Type: String
+    Default: LabRole
+    Description: Role AWS Backup assumes. The Lab cannot create roles, so LabRole is the only option.
+
+Conditions:
+  CreateBackup: !Equals [!Ref EnableBackup, "true"]
 
 Resources:
+  # ---------------------------------------------------------------- AWS Backup (NEW)
+  BackupVault:
+    Type: AWS::Backup::BackupVault
+    Condition: CreateBackup
+    DeletionPolicy: Delete            # delete.sh removes the recovery points first
+    UpdateReplacePolicy: Delete
+    Properties:
+      BackupVaultName: !Sub "${ProjectName}-vault"
+      EncryptionKeyArn: !ImportValue { "Fn::Sub": "${ProjectName}-KmsKeyArn" }
+      BackupVaultTags: { Project: CT141-S04, Owner: member3 }
+
+  BackupPlan:
+    Type: AWS::Backup::BackupPlan
+    Condition: CreateBackup
+    Properties:
+      BackupPlan:
+        BackupPlanName: !Sub "${ProjectName}-rds-daily"
+        BackupPlanRule:
+          - RuleName: daily-rds
+            TargetBackupVault: !Ref BackupVault
+            ScheduleExpression: cron(0 3 * * ? *)   # 03:00 UTC = 11:00 MYT
+            StartWindowMinutes: 60
+            CompletionWindowMinutes: 180
+            Lifecycle: { DeleteAfterDays: 1 }     # Lab: keep cost and cleanup small
+      BackupPlanTags: { Project: CT141-S04, Owner: member3 }
+
+  BackupSelection:
+    Type: AWS::Backup::BackupSelection
+    Condition: CreateBackup
+    Properties:
+      BackupPlanId: !Ref BackupPlan
+      BackupSelection:
+        SelectionName: rds-primary
+        IamRoleArn: !Sub "arn:aws:iam::${AWS::AccountId}:role/${BackupRoleName}"
+        Resources:
+          - Fn::Sub:
+              - "arn:aws:rds:${AWS::Region}:${AWS::AccountId}:db:${DbId}"
+              - DbId: !ImportValue { "Fn::Sub": "${ProjectName}-DbInstanceId" }
+
   Alb5xxAlarm:
     Type: AWS::CloudWatch::Alarm
     Properties:
@@ -124,6 +176,11 @@ Resources:
                   "metrics": [
                     ["AWS/RDS", "CPUUtilization", "DBInstanceIdentifier", "${Db}"],
                     ["AWS/RDS", "DatabaseConnections", "DBInstanceIdentifier", "${Db}", {"yAxis": "right"}]
+                  ]}},
+                {"type": "metric", "x": 0, "y": 18, "width": 24, "height": 6, "properties": {
+                  "title": "STRETCH: read replica lag in us-west-2, seconds (empty unless STRETCH=true)", "region": "us-west-2", "stat": "Maximum", "period": 60,
+                  "metrics": [
+                    ["AWS/RDS", "ReplicaLag", "DBInstanceIdentifier", "${ProjectName}-db-replica"]
                   ]}}
               ]
             }
@@ -136,5 +193,8 @@ Resources:
             Db: !ImportValue { "Fn::Sub": "${ProjectName}-DbInstanceId" }
 
 Outputs:
+  BackupVaultName:
+    Condition: CreateBackup
+    Value: !Ref BackupVault
   DashboardUrl:
     Value: !Sub "https://${AWS::Region}.console.aws.amazon.com/cloudwatch/home?region=${AWS::Region}#dashboards:name=${ProjectName}-dashboard"

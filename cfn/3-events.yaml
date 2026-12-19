@@ -2,9 +2,9 @@ AWSTemplateFormatVersion: "2010-09-09"
 Description: >-
   CT141 Scenario 04 (A3 Learner Lab) - stack 3 of 5: event-driven processing and audit.
   Owner: Member 3 (Event Processing & Ops). S3 import bucket (raw/ processed/
-  rejected/, versioning, SSE-S3) -> Lambda CSV validator (LabRole) -> SQS FIFO
-  status-updates queue + DLQ (maxReceiveCount 5) -> CloudWatch alarm -> SNS email.
-  Optional CloudTrail trail. Independent of stacks 1-2.
+  rejected/, versioning, SSE-KMS) -> Lambda CSV validator (LabRole) -> SQS FIFO
+  status-updates queue + DLQ (maxReceiveCount 5, SSE-KMS) -> CloudWatch alarm ->
+  SNS email. Optional CloudTrail trail. Needs stack 0 (KMS key) only.
 
 Parameters:
   ProjectName:
@@ -35,6 +35,7 @@ Resources:
       QueueName: !Sub "${ProjectName}-status-updates-dlq.fifo"
       FifoQueue: true
       MessageRetentionPeriod: 1209600   # 14 days, time to inspect and replay
+      KmsMasterKeyId: !ImportValue { "Fn::Sub": "${ProjectName}-KmsKeyArn" }   # NEW: SSE-KMS
       Tags:
         - { Key: Project, Value: CT141-S04 }
         - { Key: Owner, Value: !Ref Owner }
@@ -46,6 +47,8 @@ Resources:
       # MessageDeduplicationId = idempotency key drops replays inside the 5-minute window.
       QueueName: !Sub "${ProjectName}-status-updates.fifo"
       FifoQueue: true
+      KmsMasterKeyId: !ImportValue { "Fn::Sub": "${ProjectName}-KmsKeyArn" }   # NEW: SSE-KMS
+      KmsDataKeyReusePeriodSeconds: 300  # fewer KMS calls (default, stated for clarity)
       VisibilityTimeout: 60
       ReceiveMessageWaitTimeSeconds: 20  # long polling
       RedrivePolicy:
@@ -220,7 +223,10 @@ Resources:
       VersioningConfiguration: { Status: Enabled }
       BucketEncryption:
         ServerSideEncryptionConfiguration:
-          - ServerSideEncryptionByDefault: { SSEAlgorithm: AES256 }   # SSE-S3
+          - ServerSideEncryptionByDefault:        # NEW: SSE-KMS with the stack 0 key
+              SSEAlgorithm: aws:kms
+              KMSMasterKeyID: !ImportValue { "Fn::Sub": "${ProjectName}-KmsKeyArn" }
+            BucketKeyEnabled: true                 # one data key per bucket: far fewer KMS requests
       PublicAccessBlockConfiguration:
         BlockPublicAcls: true
         BlockPublicPolicy: true

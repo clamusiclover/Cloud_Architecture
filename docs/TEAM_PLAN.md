@@ -300,15 +300,22 @@ Do all writing and coding first, at zero cloud cost. Run things in the Learner L
 | SNS | Email alert on DLQ | CloudWatch alarm state shown in the console |
 | CloudTrail | Audit evidence | Describe it as design-only |
 | CloudFormation | Rebuild demo, fast redeploys | Documented console/CLI steps |
+| AWS WAF (NEW) | Rate limit + managed rules on the ALB | `ENABLE_WAF=false`; describe WAF as design-only |
+| KMS customer-managed key (NEW) | Encrypting S3, RDS, SQS, secret, backup vault | AWS-managed keys (SSE-S3, `aws/rds`, SQS-managed) |
+| Secrets Manager (NEW) | Generated DB password, read by EC2 at boot | NoEcho `DBPassword` parameter (previous version) |
+| AWS Backup (NEW) | Daily RDS backup plan | `ENABLE_BACKUP=false`; RDS automated backup + manual snapshot |
+| RDS cross-Region read replica (stretch, `STRETCH=true`) | DR demo in us-west-2 | Snapshot copy described as design-only |
 
 **Cleanup checklist** (after every session, and finally after the demo)
 
+- [ ] Run `bash cfn/delete.sh` (deletes the us-west-2 read replica stack 6 first, then Backup recovery points, stacks 5 → 1, leftover DB secret; keeps the KMS key stack 0)
 - [ ] Delete the CloudFormation stack (or the ASG, ALB, target group and launch template by hand)
 - [ ] Terminate any EC2 instances still running; release Elastic IPs
 - [ ] Delete the RDS instance (take a final snapshot only if needed, and delete it at the very end)
 - [ ] Empty and delete the S3 bucket (all versions)
 - [ ] Delete the SQS queues, SNS topic, Lambda function and CloudWatch alarms/dashboard/log groups
 - [ ] Delete the VPC (subnets, IGW, route tables, SGs) if not deleted by the stack
+- [ ] Final cleanup only: `DELETE_KMS=true bash cfn/delete.sh` (KMS key deleted after 7 days)
 - [ ] Record in the cost log: date, who, what was deleted, and the lab budget remaining
 
 **Cost/resource log columns** (part of the A3 evidence): date · member · region · resources and sizes · start/stop time · budget before/after · cleanup done (yes/no).
