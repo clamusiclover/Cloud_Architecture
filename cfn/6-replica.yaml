@@ -1,0 +1,111 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  CT141 Scenario 04 (A3 Learner Lab) - stack 6 (STRETCH, optional): cross-Region
+  read replica. Deployed in us-west-2 by `STRETCH=true bash cfn/deploy.sh`.
+  Owner: Member 3 (Event Processing & Ops). A small DR VPC 10.1.0.0/16 with two
+  private subnets (no internet route), a security group with no inbound rules, and
+  an RDS MySQL db.t3.micro read replica of the us-east-1 primary, encrypted with
+  the us-west-2 copy of stack 0. Shows the A2 warm-standby idea (async copy in a
+  second Region, promotable in a disaster) at Learner Lab scale.
+  Needs stack 0 deployed in us-west-2 and stack 2 in us-east-1.
+
+Metadata:
+  cfn-lint:
+    config:
+      # W3010: AZs fixed so the subnets land in two different AZs.
+      ignore_checks: [W3010]
+
+Parameters:
+  ProjectName:
+    Type: String
+    Default: logistics-poc
+  Owner:
+    Type: String
+    Default: member3
+  SourceDbArn:
+    Type: String
+    AllowedPattern: '^arn:aws:rds:[a-z0-9-]+:\d{12}:db:[a-zA-Z0-9-]+$'
+    Description: ARN of the us-east-1 primary, e.g. arn:aws:rds:us-east-1:<account>:db:logistics-poc-db
+  SourceRegion:
+    Type: String
+    Default: us-east-1
+
+Resources:
+  DrVpc:
+    Type: AWS::EC2::VPC
+    Properties:
+      CidrBlock: 10.1.0.0/16        # does not overlap the primary VPC (10.0.0.0/16) or the sites (192.168.x)
+      EnableDnsSupport: true
+      EnableDnsHostnames: true
+      Tags:
+        - { Key: Name, Value: !Sub "${ProjectName}-dr-vpc" }
+        - { Key: Project, Value: CT141-S04 }
+        - { Key: Owner, Value: !Ref Owner }
+
+  DrPrivateSubnet1:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref DrVpc
+      CidrBlock: 10.1.11.0/24
+      AvailabilityZone: us-west-2a
+      Tags:
+        - { Key: Name, Value: !Sub "${ProjectName}-dr-private-2a" }
+        - { Key: Project, Value: CT141-S04 }
+
+  DrPrivateSubnet2:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref DrVpc
+      CidrBlock: 10.1.12.0/24
+      AvailabilityZone: us-west-2b
+      Tags:
+        - { Key: Name, Value: !Sub "${ProjectName}-dr-private-2b" }
+        - { Key: Project, Value: CT141-S04 }
+
+  DrDbSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupName: !Sub "${ProjectName}-sg-db-dr"
+      GroupDescription: Read replica. No inbound rules; replication is handled by RDS, not through this group.
+      VpcId: !Ref DrVpc
+      SecurityGroupEgress:
+        - { IpProtocol: "-1", CidrIp: 127.0.0.1/32, Description: No outbound traffic needed }
+      Tags:
+        - { Key: Name, Value: !Sub "${ProjectName}-sg-db-dr" }
+        - { Key: Project, Value: CT141-S04 }
+
+  DrDbSubnetGroup:
+    Type: AWS::RDS::DBSubnetGroup
+    Properties:
+      DBSubnetGroupName: !Sub "${ProjectName}-dr-db-subnets"
+      DBSubnetGroupDescription: DR private subnets 10.1.11.0/24 (2a) and 10.1.12.0/24 (2b)
+      SubnetIds: [!Ref DrPrivateSubnet1, !Ref DrPrivateSubnet2]
+      Tags:
+        - { Key: Project, Value: CT141-S04 }
+        - { Key: Owner, Value: !Ref Owner }
+
+  ReadReplica:
+    Type: AWS::RDS::DBInstance
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      DBInstanceIdentifier: !Sub "${ProjectName}-db-replica"
+      SourceDBInstanceIdentifier: !Ref SourceDbArn
+      SourceRegion: !Ref SourceRegion
+      DBInstanceClass: db.t3.micro
+      StorageType: gp2
+      KmsKeyId: !ImportValue { "Fn::Sub": "${ProjectName}-KmsKeyArn" }   # us-west-2 key (stack 0 there)
+      DBSubnetGroupName: !Ref DrDbSubnetGroup
+      VPCSecurityGroups: [!Ref DrDbSecurityGroup]
+      PubliclyAccessible: false
+      MultiAZ: false
+      Tags:
+        - { Key: Name, Value: !Sub "${ProjectName}-db-replica" }
+        - { Key: Project, Value: CT141-S04 }
+        - { Key: Owner, Value: !Ref Owner }
+
+Outputs:
+  ReplicaEndpoint:
+    Value: !GetAtt ReadReplica.Endpoint.Address
+  ReplicaId:
+    Value: !Ref ReadReplica

@@ -4,7 +4,8 @@
 #   DELETE_KMS=true bash cfn/delete.sh  final cleanup: also stack 0 (key deleted after 7 days)
 # Empties the versioned S3 buckets and the AWS Backup vault first, because
 # CloudFormation cannot delete a bucket or vault that still holds anything.
-# The stretch resources (VPN, us-west-2) are not in these stacks: delete them first.
+# The stretch read replica (stack 6, us-west-2) is deleted first: deleting the
+# primary while it exists would leave the replica behind as a standalone database.
 set -euo pipefail
 
 export AWS_DEFAULT_REGION=us-east-1
@@ -49,6 +50,8 @@ empty_vault() {
       --query 'length(RecoveryPoints)' --output text)" != "0" ]]; do sleep 10; done
 }
 
+AWS_DEFAULT_REGION=us-west-2 delete_stack 6
+
 empty_vault "$PROJECT-vault"
 delete_stack 5
 delete_stack 4
@@ -69,9 +72,10 @@ done
 
 if [[ "${DELETE_KMS:-false}" == "true" ]]; then
   delete_stack 0
-  echo "KMS key scheduled for deletion in 7 days (no further charge once deleted)."
+  AWS_DEFAULT_REGION=us-west-2 delete_stack 0
+  echo "KMS keys scheduled for deletion in 7 days (no further charge once deleted)."
 else
-  echo "KMS key stack $PROJECT-0 kept for the next session (about \$1 a month)."
+  echo "KMS key stack $PROJECT-0 kept for the next session (about \$1 a month per Region it exists in)."
 fi
 
 echo
