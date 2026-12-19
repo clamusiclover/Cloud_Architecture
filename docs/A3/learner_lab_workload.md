@@ -43,7 +43,7 @@ Status key: **In cfn** = in the CloudFormation templates (`cfn/0-kms.yaml` to `c
 | Component | Service / size | Qty | Region | ~$/hour | Owner | Status |
 | --- | --- | --- | --- | --- | --- | --- |
 | VPN gateway + customer gateway (no charge) and Site-to-Site VPN connection, 2 IPsec tunnels | Site-to-Site VPN | 1 | us-east-1 ↔ us-west-2 | 0.0500 | M1 | Optional |
-| Simulated depot VPC 10.1.0.0/16 | VPC + IGW | 1 | us-west-2 | 0.0000 | M1 | Optional |
+| Simulated Depot A VPC 192.168.21.0/24 (Depot A's range in A2 Figure 2; no overlap with 10.0.0.0/16) | VPC + IGW | 1 | us-west-2 | 0.0000 | M1 | Optional |
 | Libreswan customer gateway + depot simulator | EC2 t3.micro | 1 | us-west-2 | 0.0104 | M1 | Optional |
 | Libreswan public IP | Elastic IP (billed even while the instance is stopped) | 1 | us-west-2 | 0.0050 | M1 | Optional |
 | Libreswan root volume | EBS 8 GB gp2 | 1 | us-west-2 | 0.0011 | M1 | Optional |
