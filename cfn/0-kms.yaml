@@ -1,0 +1,75 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  CT141 Scenario 04 (A3 Learner Lab) - stack 0: customer-managed KMS key (NEW in A3, deployed before stacks 1-5).
+  Owner: Member 1 (Network & Security). One symmetric key encrypts the S3 import
+  bucket, the RDS instance, the SQS queues, the DB secret and the AWS Backup vault.
+  Keep this stack between sessions: a KMS key cannot be deleted at once (7-30 day
+  waiting period), so delete.sh leaves it unless DELETE_KMS=true. For the stretch
+  read replica, deploy this same template in us-west-2 as well.
+
+Parameters:
+  ProjectName:
+    Type: String
+    Default: logistics-poc
+  Owner:
+    Type: String
+    Default: member1
+
+Resources:
+  DataKey:
+    Type: AWS::KMS::Key
+    DeletionPolicy: Delete           # schedules deletion after PendingWindowInDays
+    UpdateReplacePolicy: Delete
+    Properties:
+      Description: !Sub "${ProjectName} data key for S3, RDS, SQS, Secrets Manager and AWS Backup"
+      KeySpec: SYMMETRIC_DEFAULT
+      KeyUsage: ENCRYPT_DECRYPT
+      EnableKeyRotation: true
+      PendingWindowInDays: 7         # shortest allowed, so final cleanup finishes quickly
+      KeyPolicy:
+        Version: "2012-10-17"
+        Statement:
+          # Lets IAM policies in this account (the lab user) manage and use the key.
+          - Sid: AccountRootFullAccess
+            Effect: Allow
+            Principal: { AWS: !Sub "arn:aws:iam::${AWS::AccountId}:root" }
+            Action: "kms:*"
+            Resource: "*"
+          # LabRole is used by EC2 (LabInstanceProfile), Lambda and AWS Backup.
+          - Sid: LabRoleUseKey
+            Effect: Allow
+            Principal: { AWS: !Sub "arn:aws:iam::${AWS::AccountId}:role/LabRole" }
+            Action:
+              - kms:Encrypt
+              - kms:Decrypt
+              - kms:ReEncrypt*
+              - kms:GenerateDataKey*
+              - kms:DescribeKey
+            Resource: "*"
+          # AWS services (RDS, Backup) use grants on the caller's behalf.
+          - Sid: LabRoleGrantsForAwsServices
+            Effect: Allow
+            Principal: { AWS: !Sub "arn:aws:iam::${AWS::AccountId}:role/LabRole" }
+            Action:
+              - kms:CreateGrant
+              - kms:ListGrants
+              - kms:RevokeGrant
+            Resource: "*"
+            Condition:
+              Bool: { "kms:GrantIsForAWSResource": "true" }
+      Tags:
+        - { Key: Project, Value: CT141-S04 }
+        - { Key: Owner, Value: !Ref Owner }
+
+  DataKeyAlias:
+    Type: AWS::KMS::Alias
+    Properties:
+      AliasName: !Sub "alias/${ProjectName}-data"
+      TargetKeyId: !Ref DataKey
+
+Outputs:
+  KmsKeyArn:
+    Value: !GetAtt DataKey.Arn
+    Export: { Name: !Sub "${ProjectName}-KmsKeyArn" }
+  KmsKeyAlias:
+    Value: !Ref DataKeyAlias
