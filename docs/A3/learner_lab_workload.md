@@ -25,7 +25,7 @@ Status key: **In cfn** = in the CloudFormation templates (`cfn/0-kms.yaml` to `c
 | Email alerts | SNS topic + email subscription | 1 | us-east-1 | (in S3 row) | M3 | In cfn (stack 3) |
 | Dashboard, 5 alarms, 7-day log groups | CloudWatch | 1 + 5 | us-east-1 | 0.0048 | M3 | In cfn (stacks 3, 5) |
 | Audit trail | CloudTrail, management events to S3 only (first trail free) | 1 | us-east-1 | 0.0000 | M3 | In cfn (stack 3) |
-| Infrastructure as code | CloudFormation, 6 stacks (0–5) | 6 | us-east-1 | 0.0000 | M3 | In cfn |
+| Infrastructure as code | CloudFormation stacks 0–5 (+ stack 6 with STRETCH=true), deploy.sh / delete.sh | 6 (+1) | us-east-1 (+ us-west-2) | 0.0000 | M3 | In cfn |
 | **Core subtotal** | | | | **≈ 0.100** | | |
 
 ### NEW services added for A3 (us-east-1)
