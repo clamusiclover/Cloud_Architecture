@@ -15,7 +15,7 @@ Status key: **In cfn** = in the CloudFormation templates (`cfn/0-kms.yaml` to `c
 | VPC, 2 public + 2 private subnets, IGW, route tables, sg-alb/sg-app/sg-db | VPC | 1 | us-east-1 | 0.0000 | M1 | In cfn (stack 1) |
 | Application Load Balancer, HTTP 80 | ALB, about 1 LCU at demo load | 1 | us-east-1 | 0.0305 | M1 | In cfn (stack 4) |
 | Flask API + SQS worker | EC2 t3.micro, AL2023, ASG min 2 / max 3 | 2 (3 at peak) | us-east-1 | 0.0208 | M1 | In cfn (stack 4) |
-| EC2 root volumes | EBS 8 GB each, priced at gp2 $0.10/GB-month | 2 | us-east-1 | 0.0022 | M1 | In cfn (stack 4) |
+| EC2 root volumes | EBS gp2 8 GB each (set in the launch template), $0.10/GB-month | 2 | us-east-1 | 0.0022 | M1 | In cfn (stack 4) |
 | Public IPv4 addresses | 2 EC2 (auto-assigned) + 2 ALB nodes, $0.005 each | 4 | us-east-1 | 0.0200 | M1 | In cfn (stacks 1, 4) |
 | Database | RDS MySQL 8.4 db.t3.micro, single-AZ | 1 | us-east-1 | 0.0170 | M2 | In cfn (stack 2) |
 | Database storage | RDS gp2 20 GB; 1-day automated backup (free up to DB size) | 20 GB | us-east-1 | 0.0032 | M2 | In cfn (stack 2) |
