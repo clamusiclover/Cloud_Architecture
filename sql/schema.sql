@@ -1,4 +1,4 @@
--- MySQL 8 schema for Amazon RDS (generated from app/models.py).
+-- MySQL 8.4 schema for Amazon RDS (generated from app/models.py).
 -- The app also creates these tables automatically on first start (db.create_all).
 CREATE DATABASE IF NOT EXISTS logistics CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
 USE logistics;

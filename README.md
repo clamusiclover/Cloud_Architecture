@@ -91,6 +91,7 @@ Run the retry worker from the command line (on EC2 it runs from cron every minut
 flask --app run retry-worker          # once
 flask --app run retry-worker --loop   # every 60 s
 flask --app run sqs-worker            # SQS consumer (needs SQS_QUEUE_URL; runs as a service on EC2)
+flask --app run migrate-legacy        # migrate and reconcile the synthetic legacy export
 ```
 
 ## Deploy in the Learner Lab (later, to save budget)
@@ -99,13 +100,13 @@ flask --app run sqs-worker            # SQS consumer (needs SQS_QUEUE_URL; runs 
 
 **By hand** (fallback if CloudFormation is not allowed):
 
-1. Create RDS MySQL 8: `db.t3.micro`, Free Tier template, gp2 20 GB, single-AZ, initial database name `logistics`, security group `sg-db` (3306 from `sg-app`). The tables are created automatically on first start; `sql/schema.sql` is the reference DDL.
+1. Create RDS MySQL 8.4: `db.t3.micro`, Free Tier template, gp2 20 GB, single-AZ, initial database name `logistics`, security group `sg-db` (3306 from `sg-app`). The tables are created automatically on first start; `sql/schema.sql` is the reference DDL.
 2. Zip this repo and upload it to S3:
     ```bash
     aws s3 cp logistics-tracker.zip s3://logistics-poc-imports/app/
     ```
 3. Launch template:
-    - Amazon Linux 2023, t3.micro
+    - Amazon Linux 2023, t3.micro, 8 GB **gp2** root volume (change it from the default gp3: the Learner Lab allows gp2 only)
     - instance profile **LabRole**
     - security group `sg-app`
     - user data: `deploy/user-data.sh`, after setting `DATABASE_URL` and the bucket name
@@ -117,12 +118,12 @@ flask --app run sqs-worker            # SQS consumer (needs SQS_QUEUE_URL; runs 
 
 ```
 app/            Flask app (models, services = business rules, views, api, templates, static)
-scripts/        seed.py (synthetic data), depot_simulator.py (CSV + burst generator)
-sample_data/    depot_A_batch.csv with deliberate bad rows
-sql/            schema.sql (MySQL 8 reference DDL)
+scripts/        seed.py (synthetic data), depot_simulator.py (CSV + burst generator), migration_demo.py (legacy migration, R27)
+sample_data/    depot_A_batch.csv with deliberate bad rows, legacy/ (synthetic export for the migration demo)
+sql/            schema.sql (MySQL 8.4 reference DDL)
 deploy/         user-data.sh for EC2 (manual build)
 cfn/            CloudFormation stacks 1-5 + deploy.sh / delete.sh (Learner Lab build)
-tests/          pytest functional tests TC01-TC18 (A3 test evidence, SQS flows with a fake queue)
+tests/          pytest functional tests TC01-TC23 (SQS flows use a fake queue)
 docs/           TEAM_PLAN.md, diagrams/ (draw.io: A1, A2, A3), screenshots/
 .devcontainer/  GitHub Codespaces setup
 ```

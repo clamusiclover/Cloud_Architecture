@@ -100,7 +100,7 @@ Owner: whoever ran the session. M3 checks the cost log.
    - `aws ec2 describe-addresses` (unattached Elastic IPs)
    - `aws elbv2 describe-load-balancers`
    - `aws cloudformation list-stacks --stack-status-filter DELETE_FAILED`
-3. **Cost log:** date, member, Region, resources and sizes, start and end time, lab budget before and after, cleanup done yes/no.
+3. **[Cost log](cost_log.md):** date, member, Region, resources and sizes, start and end time, lab budget before and after, cleanup done yes/no.
 
 ### Rule 2: keep the KMS keys as their own stack; delete them only at the end
 

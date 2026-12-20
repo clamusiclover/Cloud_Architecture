@@ -69,14 +69,14 @@ Open any file at app.diagrams.net (File → Open from → Device) or in draw.io 
 - **Hybrid link:** Site-to-Site VPN (2 IPsec tunnels) from the HQ and depot routers to the virtual private gateway, with depot files uploaded over SFTP via AWS Transfer Family.
 - **Network:** a VPC with 3 subnet tiers across 2 AZs, NAT per AZ, VPC endpoints.
 - **Compute:** an ALB, an Auto Scaling group of Shipment API servers, and an Auto Scaling group of status workers.
-- **Data:** RDS PostgreSQL Multi-AZ, ElastiCache Redis.
+- **Data:** RDS MySQL 8.4 Multi-AZ, ElastiCache Redis.
 - **Decoupled processing:** S3 landing bucket → Lambda validator → SQS (with a dead-letter queue) → workers, plus SNS alerts.
 - **Security and operations:** CloudWatch, CloudTrail, CloudFormation, KMS, Secrets Manager, IAM roles, AWS Backup.
 - **Migration:** DMS for the database, DataSync for the files.
 
 Numbered badges 1–7 trace the workflow. The tables under the diagram cover the data flows, the A1 requirement → component mapping, and the security groups and routing.
 
-**A3 – Learner Lab implementation.** A VPC across us-east-1a/1b, an ALB, and an Auto Scaling group of 2–3 t3.micro (Flask API + web UI + SQS worker, LabRole). RDS MySQL runs as a single-AZ db.t3.micro. The S3 import bucket triggers a Lambda validator, which feeds SQS and a dead-letter queue; SNS sends email alerts. CloudWatch, CloudTrail and CloudFormation complete the stack.
+**A3 – Learner Lab implementation.** A VPC across us-east-1a/1b, an ALB, and an Auto Scaling group of 2–3 t3.micro (Flask API + web UI + SQS worker, LabRole). RDS MySQL 8.4 runs as a single-AZ db.t3.micro. The S3 import bucket triggers a Lambda validator, which feeds SQS and a dead-letter queue; SNS sends email alerts. CloudWatch, CloudTrail and CloudFormation complete the stack.
 
 ★ marks services that need lecturer confirmation; each has a fallback. The page also includes a laptop test harness, the Learner Lab compliance box, the demo/test plan and the A2 → A3 mapping.
 
@@ -89,7 +89,7 @@ Numbered badges 1–7 trace the workflow. The tables under the diagram cover the
 | VPC | 10.0.0.0/16 | | | |
 | Public | 10.0.1.0/24 | 10.0.2.0/24 | ALB, NAT gateways | 0.0.0.0/0 → IGW |
 | Private app | 10.0.11.0/24 | 10.0.12.0/24 | Shipment API ASG (min 2/max 6, CPU 60%), status worker ASG (scales on SQS depth) | 0.0.0.0/0 → NAT in same AZ; on-prem CIDRs → VGW |
-| Private data | 10.0.21.0/24 | 10.0.22.0/24 | RDS PostgreSQL primary + standby, ElastiCache Redis + replica | Local only |
+| Private data | 10.0.21.0/24 | 10.0.22.0/24 | RDS MySQL 8.4 primary + standby, ElastiCache Redis + replica | Local only |
 
 **A2 security groups**
 
@@ -98,7 +98,7 @@ Numbered badges 1–7 trace the workflow. The tables under the diagram cover the
 | sg-alb | ALB | 443 from CloudFront prefix list |
 | sg-api | Shipment API EC2 | 8080 from sg-alb |
 | sg-worker | Status worker EC2 | None (outbound via endpoints/NAT) |
-| sg-db | RDS | 5432 from sg-api, sg-worker, DMS |
+| sg-db | RDS | 3306 from sg-api, sg-worker, DMS |
 | sg-cache | ElastiCache | 6379 from sg-api, sg-worker |
 | sg-sftp | Transfer Family endpoint | 22 from depot CIDRs via VPN |
 
@@ -113,7 +113,7 @@ Numbered badges 1–7 trace the workflow. The tables under the diagram cover the
 | sg-app | 80 from sg-alb; 22 from team IP/32 |
 | sg-db | 3306 from sg-app only |
 | EC2 | 2–3 × t3.micro, Amazon Linux 2023, LabRole instance profile |
-| RDS | MySQL 8, db.t3.micro, Free Tier template, gp2 20 GB, single-AZ |
+| RDS | MySQL 8.4, db.t3.micro, Free Tier template, gp2 20 GB, single-AZ |
 | S3 | logistics-poc-imports with /raw, /processed, /rejected; versioning + SSE-S3 |
 | SQS | status-updates (visibility 60 s) + DLQ (maxReceiveCount 5) |
 
@@ -192,14 +192,14 @@ Each member owns one area across all three submissions, so every person's contri
 **A2 tasks**
 
 - [ ] Compute and hosting: EC2 + Auto Scaling vs Lambda vs containers. Justify the choice for the Shipment API and the workers.
-- [ ] Database: RDS PostgreSQL Multi-AZ vs DynamoDB vs Aurora. Include the schema (shipments, milestones, import_batches, rejected_rows) and the indexing for history queries.
+- [ ] Database: RDS MySQL 8.4 Multi-AZ vs PostgreSQL vs DynamoDB vs Aurora. MySQL is chosen because the legacy database is assumed to be MySQL 5.7, so no schema conversion is needed. Include the schema (shipments, milestones, import_batches, rejected_rows) and the indexing for history queries.
 - [ ] Caching: ElastiCache Redis cache-aside for the latest status (TTL 60 s), and the trade-offs.
 - [ ] Application and data design for the workflow, including the API endpoints and the idempotent upsert.
 - [ ] Migration of existing records and files: DMS full load + CDC, DataSync, validation (row counts, checksums), cut-over and rollback.
 
 **A3 tasks**
 
-- [ ] Create RDS MySQL (db.t3.micro, Free Tier template, gp2 20 GB, single-AZ, in the DB subnet group, sg-db, initial database name `logistics`).
+- [ ] Create RDS MySQL 8.4 (db.t3.micro, Free Tier template, gp2 20 GB, single-AZ, in the DB subnet group, sg-db, initial database name `logistics`).
 - [x] Schema and seed script with synthetic shipments (`sql/schema.sql`, `scripts/seed.py`).
 - [x] Flask app (`app/`):
     - API: POST /api/shipments, POST /api/milestones, GET /api/shipments/{ref}, GET /health
