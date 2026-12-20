@@ -71,7 +71,7 @@ Resources:
     Properties:
       DBInstanceIdentifier: !Sub "${ProjectName}-db"
       Engine: mysql
-      EngineVersion: "8.0"
+      EngineVersion: "8.4"          # 8.0 left standard support on 31 July 2026 (paid Extended Support); matches A2
       DBInstanceClass: db.t3.micro
       AllocatedStorage: "20"
       StorageType: gp2
