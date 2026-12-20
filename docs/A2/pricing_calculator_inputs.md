@@ -22,7 +22,7 @@ The "Report" column is the figure in the report today. The "Unit price used" col
 | 4 | Amazon VPC → NAT Gateway | **2** NAT gateways, 730 h; data processed **20 GB per month** | $66.60 | $0.045/h + $0.045/GB |
 | 5 | Amazon VPC → Interface endpoints (PrivateLink) | **2** endpoints (SQS, Secrets Manager), **2** ENIs each (one per AZ); data processed 0 | $29.20 | $0.01/h per ENI |
 | 6 | AWS Site-to-Site VPN | **4** VPN connections, 730 h | $146.00 | $0.05/connection-h |
-| 7 | Amazon VPC → **Public IPv4 addresses** | **4** in-use addresses (2 ALB nodes + 2 NAT gateway EIPs) | **missing** | $0.005/h → $14.60 |
+| 7 | Amazon VPC → **Public IPv4 addresses** | **4** in-use addresses (2 ALB nodes + 2 NAT gateway EIPs) | $14.60 | $0.005/h |
 | 8 | AWS Transfer Family | SFTP, 1 protocol, 730 h; 5 GB uploaded per month | $219.20 | $0.30/h + $0.04/GB |
 | 9 | Amazon RDS for MySQL | db.m6g.large, **Multi-AZ** (one standby), On-Demand, 1 instance, 100% utilisation | $221.92 | $0.304/h |
 | 10 | (same RDS entry) | Storage **gp3 100 GB** (Multi-AZ); additional backup storage: see note A | $23.00 | $0.23/GB-month (Multi-AZ) |
@@ -35,7 +35,7 @@ The "Report" column is the figure in the report today. The "Unit price used" col
 | 17 | AWS Secrets Manager | **2** secrets; API calls low | $0.80 | $0.40/secret-month |
 | 18 | AWS Backup | Cross-Region copy of RDS backups: **50 GB** stored in us-west-2 + **50 GB** inter-Region transfer (see note B) | $5.75 | $0.095/GB + $0.02/GB |
 | 19 | Route 53, Lambda, SNS, CloudFront, Cognito, CloudTrail | Route 53: 1 hosted zone + 1 health check; Lambda about 300 invocations/month at 512 MB; SNS about 100 emails; CloudFront 1 distribution, low traffic; CloudTrail management events only | $2.00 (lump sum) | Mostly free tier |
-| | **Subtotal** | | **$874.50** (+$14.60 IPv4) | |
+| | **Subtotal** | | **$889.10** | |
 
 ## Group 2: DR (us-west-2), Table 24
 
@@ -46,9 +46,9 @@ The "Report" column is the figure in the report today. The "Unit price used" col
 | 3 | Elastic Load Balancing → ALB | 1 ALB, processed bytes about 0 (standby) | $16.43 | $0.0225/h |
 | 4 | Amazon VPC → NAT Gateway | **1** NAT gateway, 730 h, about 0 GB | $32.85 | $0.045/h |
 | 5 | AWS Site-to-Site VPN | **1** connection (HQ), 730 h | $36.50 | $0.05/h |
-| 6 | Amazon VPC → Public IPv4 addresses | **3** in use (2 ALB nodes + 1 NAT EIP) | **missing** | $0.005/h → $10.95 |
+| 6 | Amazon VPC → Public IPv4 addresses | **3** in use (2 ALB nodes + 1 NAT EIP) | $10.95 | $0.005/h |
 | 7 | Amazon S3 | Standard **10 GB**, Standard-IA **150 GB**; Cross-Region Replication transfer **10 GB/month** | $2.31 | as above + $0.02/GB |
-| | **Subtotal** | | **$227.32** (+$10.95 IPv4) | |
+| | **Subtotal** | | **$238.27** | |
 
 ## Group 3: Migration (one-off), Table 25
 
@@ -62,11 +62,11 @@ The calculator prices per month, so enter one month and scale it.
 
 ## What the check found
 
-**Arithmetic: correct.** Every line in Tables 23–25 matches the unit prices above. The tables also agree with each other: the subtotals, the $1,101.82 total, the $13,221.84 a year, the 1.47 cents per shipment and the "about a quarter" share for Transfer Family plus ElastiCache (24%). The DR lines add up to $227.33 against $227.32 in the table, which the report's "totals can differ by one cent" note already covers.
+**Arithmetic: correct.** Every line in Tables 23–25 matches the unit prices above. The tables also agree with each other: the subtotals, the $1,127.37 total, the $13,528.44 a year, the 1.50 cents per shipment and the "about a quarter" share for Transfer Family plus ElastiCache (24%). Line items are rounded, which the report's "totals can differ by one cent" note already covers.
 
-**Gaps to fix in the report** (the calculator will show the first one):
+**Items checked against the report:**
 
-1. **Public IPv4 addresses are missing.** AWS charges $0.005 per hour for every public IPv4 address, including those on ALB nodes and NAT gateway Elastic IPs. That is about **$14.60/month** in the primary Region and **$10.95/month** in DR, so **$25.55/month** in total. The new total is about **$1,127.37/month** ($13,528 a year, about 1.50 cents per shipment). The A3 workload table already includes this item; A2 doesn't.
+1. **Public IPv4 addresses (now added to Tables 23 and 24).** AWS charges $0.005 per hour for every public IPv4 address, including those on ALB nodes and NAT gateway Elastic IPs. That is about **$14.60/month** in the primary Region and **$10.95/month** in DR, so **$25.55/month** in total. The report's totals now include it: **$1,127.37/month**, $13,528.44 a year, about 1.50 cents per shipment.
 2. **Note A: RDS backup storage.** Backup storage up to 100% of the database size is free. With 35-day retention and point-in-time restore, the backups may go beyond 100 GB, at $0.095/GB-month. Expect a few dollars. Either enter an estimate (e.g. 30 GB) or mention it as an assumption.
 3. **Note B: AWS Backup copies.** Cross-Region RDS snapshot copies are incremental after the first one, so 50 GB is a reasonable average. Keep it as an assumption.
 4. **Small items left out**, under $5 a month together: a KMS key and a secret in us-west-2 for DR, CloudWatch in DR, data processed by the interface endpoints ($0.01/GB), and inter-Region transfer for the RDS replica ($0.02/GB of binlog traffic). Either add them to the "misc" line or list them under the exclusions in Section 8.
