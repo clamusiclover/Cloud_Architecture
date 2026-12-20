@@ -17,7 +17,8 @@ TRANSITIONS = {
 
 
 def utcnow():
-    return datetime.now(timezone.utc).replace(tzinfo=None)
+    # Whole seconds: MySQL DATETIME rounds fractions, which would break idempotency keys and retries.
+    return datetime.now(timezone.utc).replace(microsecond=0, tzinfo=None)
 
 
 class Shipment(db.Model):
@@ -36,7 +37,7 @@ class Shipment(db.Model):
 
     milestones = db.relationship(
         "Milestone", backref="shipment", cascade="all, delete-orphan",
-        order_by="Milestone.event_time.desc()",
+        order_by="Milestone.event_time.desc(), Milestone.id.desc()",
     )
 
     @property

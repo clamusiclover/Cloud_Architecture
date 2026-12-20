@@ -32,3 +32,13 @@ def register(app):
         """Load synthetic demo data (only if the database is empty)."""
         from scripts.seed import seed_database
         click.echo(seed_database(shipments))
+
+    @app.cli.command("migrate-legacy")
+    @click.option("--archive-bucket", help="Also copy the legacy files to this S3 bucket and check them.")
+    def migrate_legacy(archive_bucket):
+        """Migrate the synthetic legacy export and reconcile it (A3 migration demo)."""
+        from scripts import migration_demo
+        try:
+            migration_demo.migrate(bucket=archive_bucket, log=click.echo)
+        except migration_demo.MigrationError as exc:
+            raise click.ClickException(str(exc))

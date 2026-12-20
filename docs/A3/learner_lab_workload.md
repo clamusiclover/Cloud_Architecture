@@ -17,7 +17,7 @@ Status key: **In cfn** = in the CloudFormation templates (`cfn/0-kms.yaml` to `c
 | Flask API + SQS worker | EC2 t3.micro, AL2023, ASG min 2 / max 3 | 2 (3 at peak) | us-east-1 | 0.0208 | M1 | In cfn (stack 4) |
 | EC2 root volumes | EBS 8 GB each, priced at gp2 $0.10/GB-month | 2 | us-east-1 | 0.0022 | M1 | In cfn (stack 4) |
 | Public IPv4 addresses | 2 EC2 (auto-assigned) + 2 ALB nodes, $0.005 each | 4 | us-east-1 | 0.0200 | M1 | In cfn (stacks 1, 4) |
-| Database | RDS MySQL 8 db.t3.micro, single-AZ | 1 | us-east-1 | 0.0170 | M2 | In cfn (stack 2) |
+| Database | RDS MySQL 8.4 db.t3.micro, single-AZ | 1 | us-east-1 | 0.0170 | M2 | In cfn (stack 2) |
 | Database storage | RDS gp2 20 GB; 1-day automated backup (free up to DB size) | 20 GB | us-east-1 | 0.0032 | M2 | In cfn (stack 2) |
 | Import bucket (raw/ processed/ rejected/) and trail bucket | S3 Standard, versioned, a few MB | 2 | us-east-1 | <0.0010 | M3 | In cfn (stack 3) |
 | CSV validator | Lambda, per request | 1 | us-east-1 | (in S3 row) | M3 | In cfn (stack 3) |
@@ -100,7 +100,7 @@ Owner: whoever ran the session. M3 checks the cost log.
    - `aws ec2 describe-addresses` (unattached Elastic IPs)
    - `aws elbv2 describe-load-balancers`
    - `aws cloudformation list-stacks --stack-status-filter DELETE_FAILED`
-3. **Cost log:** date, member, Region, resources and sizes, start and end time, lab budget before and after, cleanup done yes/no.
+3. **[Cost log](cost_log.md):** date, member, Region, resources and sizes, start and end time, lab budget before and after, cleanup done yes/no.
 
 ### Rule 2: keep the KMS keys as their own stack; delete them only at the end
 

@@ -1,2 +1,4 @@
 # Shell scripts must keep LF line endings or bash fails on Windows checkouts
 *.sh text eol=lf
+# Checksums are verified in the migration demo: never change these line endings.
+sample_data/legacy/* -text

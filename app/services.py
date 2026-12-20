@@ -220,7 +220,7 @@ def run_retry_worker(limit=50):
     max_attempts = current_app.config["RETRY_MAX_ATTEMPTS"]
     now = utcnow()
     items = (RetryItem.query.filter(RetryItem.state == "PENDING", RetryItem.next_attempt_at <= now)
-             .order_by(RetryItem.created_at).limit(limit).all())
+             .order_by(RetryItem.created_at, RetryItem.id).limit(limit).all())
     stats = {"done": 0, "retrying": 0, "failed": 0}
     for item in items:
         p = item.payload

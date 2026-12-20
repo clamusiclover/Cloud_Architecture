@@ -79,6 +79,9 @@ Resources:
         SecurityGroupIds:
           - !ImportValue { "Fn::Sub": "${ProjectName}-AppSgId" }
         MetadataOptions: { HttpTokens: required }          # IMDSv2 only
+        BlockDeviceMappings:                               # Learner Lab: gp2 only (AL2023 defaults to gp3)
+          - DeviceName: /dev/xvda
+            Ebs: { VolumeType: gp2, VolumeSize: 8, DeleteOnTermination: true }
         TagSpecifications:
           - ResourceType: instance
             Tags:

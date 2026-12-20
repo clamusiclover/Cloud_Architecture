@@ -6,7 +6,7 @@ The whole A3 build as CloudFormation stacks 0–5, plus an optional stretch stac
 | --- | --- | --- | --- | --- |
 | 0 | [0-kms.yaml](0-kms.yaml) | Member 1 | **NEW:** customer-managed KMS key + alias `alias/logistics-poc-data` for S3, RDS, SQS, the DB secret and the backup vault. Kept between sessions | – |
 | 1 | [1-network.yaml](1-network.yaml) | Member 1 | VPC 10.0.0.0/16, 2 public + 2 private subnets (1a/1b), IGW, route tables, sg-alb / sg-app / sg-db | – |
-| 2 | [2-data.yaml](2-data.yaml) | Member 2 | DB subnet group, RDS MySQL 8 db.t3.micro, gp2 20 GB, single-AZ, database `logistics`, **encrypted with the KMS key**; **NEW:** Secrets Manager secret with a generated master password | 0, 1 |
+| 2 | [2-data.yaml](2-data.yaml) | Member 2 | DB subnet group, RDS MySQL 8.4 db.t3.micro, gp2 20 GB, single-AZ, database `logistics`, **encrypted with the KMS key**; **NEW:** Secrets Manager secret with a generated master password | 0, 1 |
 | 3 | [3-events.yaml](3-events.yaml) | Member 3 | S3 import bucket (versioning, **SSE-KMS**), Lambda CSV validator ★, SQS FIFO queue + DLQ ★ (**SSE-KMS**), SNS email ★, DLQ alarm, CloudTrail ★ | 0 |
 | 4 | [4-compute.yaml](4-compute.yaml) | Member 1 | Launch template (AL2023, t3.micro, LabInstanceProfile, installs the app, **reads the DB password from Secrets Manager**), ALB ★ + target group (/health), ASG ★ min 2 / max 3, CPU 60%; **NEW:** WAF ★ web ACL on the ALB (rate limit per IP, AWS Common Rule Set, Known Bad Inputs) | 1, 2, 3 |
 | 5 | [5-monitoring.yaml](5-monitoring.yaml) | Member 3 | CloudWatch dashboard, alarms (5xx, unhealthy hosts, CPU, Lambda errors) → SNS; **NEW:** AWS Backup ★ plan (daily RDS backup, 1-day retention) into a KMS-encrypted vault | 0, 2, 3, 4 |
@@ -50,6 +50,8 @@ cfn-lint cfn/*.yaml
 
 ## Learner Lab notes
 
+- RDS uses MySQL 8.4. Standard support for 8.0 on RDS ended on 31 July 2026, and AWS bills older versions extra per vCPU-hour.
+- EC2 root volumes are set to gp2 in stack 4, because the brief allows gp2 only and Amazon Linux 2023 defaults to gp3.
 - No IAM resources are created. EC2 uses `LabInstanceProfile`, Lambda uses `LabRole` (the Lab blocks creating roles).
 - No NAT gateway: EC2 sits in the public subnets with a public IP, but sg-app only accepts port 80 from sg-alb (and SSH from your IP). RDS stays in the private subnets with no internet route.
 - The S3 bucket name ends with the account ID (`logistics-poc-imports-<account-id>`), because bucket names are global and `logistics-poc-imports` may already be taken.
@@ -92,6 +94,10 @@ sudo systemctl start logitrack-sqs    # queue drains; check the shipment history
 ```
 
 Worker logs: CloudWatch log group `/logistics-poc/app`, stream `<instance-id>/sqs-worker`.
+
+## Evidence
+
+Record results in [docs/A3/test_evidence.md](../docs/A3/test_evidence.md) (test cases and the migration demo) and spending in [docs/A3/cost_log.md](../docs/A3/cost_log.md).
 
 ## Evidence for the NEW services
 
