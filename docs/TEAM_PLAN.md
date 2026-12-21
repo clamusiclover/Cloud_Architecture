@@ -2,6 +2,8 @@
 
 > Repo copy of the team doc. Live version (edit there first): https://claude.ai/artifact/NmszoQmNcWAVUN3Ubjqsva
 
+**Status (21 December 2026):** A1 and A2 are final; each is submitted as a PDF. The source files are `docs/A1/Cloud Architecture Report A1 Group 7.docx` and `docs/A2/Cloud Architecture Report A2 Group 7.docx`. Edit only these files, and pull before you start so two people never edit the same report at once. Next: A3 (lecturer check of the ★ services, then the first CloudFormation trial deploy).
+
 This doc is the single source of truth for our CT141-3-3 Cloud Architecture group project (Scenario 04, Regional Logistics and Shipment Tracking). Each member should give it to their own Claude before starting work.
 
 ## How to use this doc with Claude
@@ -262,8 +264,8 @@ Do all writing and coding first, at zero cloud cost. Run things in the Learner L
 | Phase | When | What | AWS cost | Who |
 | --- | --- | --- | --- | --- |
 | 0. Confirm and plan | Now | Ask the lecturer which ★ services are allowed; agree on the requirement IDs; share this doc | None | All |
-| 1. A1 writing | Now → A1 deadline | All A1 sections and the current-state diagram | None | All |
-| 2. A2 writing | After A1 → A2 deadline | Design write-ups, target diagram, Pricing Calculator estimate (free tool) | None | All |
+| 1. A1 writing ✅ done | Now → A1 deadline | All A1 sections and the current-state diagram | None | All |
+| 2. A2 writing ✅ done (21 Dec 2026) | After A1 → A2 deadline | Design write-ups, target diagram, Pricing Calculator estimate (free tool) | None | All |
 | 3. Local development | In parallel with A2 | Flask app, schema, seed data, CSV validator, depot simulator, CloudFormation template; test everything on laptops | None | M2, M3 (M1 drafts the template's network part) |
 | 4. Lab smoke test | 2–3 weeks before presentation, one short session (1–2 h) | Deploy the minimal stack (VPC, SGs, 1 EC2, RDS, S3) to prove the app works in AWS, then **delete it** | Very low | M1 builds, M2/M3 test |
 | 5. Full build + evidence | About 1 week before presentation, 1–2 sessions | Deploy the full stack from CloudFormation; run every test; take all screenshots; **record a backup demo video**; then delete the stack | Highest (still small) | All |
@@ -336,6 +338,6 @@ Do all writing and coding first, at zero cloud cost. Run things in the Learner L
 
 - [ ] Which ★ services are enabled in our Learner Lab: ALB/ASG, SQS, Lambda, SNS, CloudTrail, CloudFormation?
 - [ ] Is a separate A3 implementation diagram expected, or is the A2 → A3 mapping table enough?
-- [ ] What are the deadlines, file formats and page/word limits for A1, A2 and A3?
+- [x] File format: one PDF per report, submitted on Moodle by one group member. A2 was due 21 December 2026. No word or page limit is stated for A1 or A2. *(A3 deadline still to confirm.)*
 - [ ] Is the A3 demo live, recorded, or both? How long is it?
 - [ ] Does each member present their own part, and is there individual marking?

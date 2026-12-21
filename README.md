@@ -12,6 +12,8 @@ All data is **synthetic**.
 
 **Team:** start with [docs/TEAM_PLAN.md](docs/TEAM_PLAN.md), which covers the plan, who does what and how to brief your own Claude. The draw.io diagrams are in [docs/diagrams/](docs/diagrams/).
 
+**Reports:** the final A1 and A2 reports are [docs/A1/Cloud Architecture Report A1 Group 7.docx](<docs/A1/Cloud Architecture Report A1 Group 7.docx>) and [docs/A2/Cloud Architecture Report A2 Group 7.docx](<docs/A2/Cloud Architecture Report A2 Group 7.docx>). Each is submitted as a PDF. A3 notes, test evidence and the cost log are in [docs/A3/](docs/A3/).
+
 ## See the UI
 
 | Way | Effort | When to use |
@@ -122,9 +124,10 @@ scripts/        seed.py (synthetic data), depot_simulator.py (CSV + burst genera
 sample_data/    depot_A_batch.csv with deliberate bad rows, legacy/ (synthetic export for the migration demo)
 sql/            schema.sql (MySQL 8.4 reference DDL)
 deploy/         user-data.sh for EC2 (manual build)
-cfn/            CloudFormation stacks 1-5 + deploy.sh / delete.sh (Learner Lab build)
+cfn/            CloudFormation stacks 0-5, stretch stack 6 + deploy.sh / delete.sh (Learner Lab build)
 tests/          pytest functional tests TC01-TC23 (SQS flows use a fake queue)
-docs/           TEAM_PLAN.md, diagrams/ (draw.io: A1, A2, A3), screenshots/
+docs/           A1/, A2/ (final reports + figures), A3/ (lab notes, test evidence, cost log),
+                diagrams/ (team draw.io masters), screenshots/, TEAM_PLAN.md, fact_check_A1_A2.md
 .devcontainer/  GitHub Codespaces setup
 ```
 
