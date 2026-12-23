@@ -46,6 +46,7 @@ CREATE TABLE import_batches (
 	PRIMARY KEY (id)
 ) ENGINE=InnoDB;
 
+CREATE INDEX ix_import_batches_depot_uploaded_at ON import_batches (depot, uploaded_at);
 
 CREATE TABLE retry_queue (
 	id INTEGER NOT NULL AUTO_INCREMENT, 
@@ -93,7 +94,7 @@ CREATE TABLE milestones (
 	UNIQUE (idempotency_key)
 ) ENGINE=InnoDB;
 
-CREATE INDEX ix_milestones_shipment_id ON milestones (shipment_id);
+CREATE INDEX ix_milestones_shipment_event_time ON milestones (shipment_id, event_time);
 CREATE INDEX ix_milestones_event_time ON milestones (event_time);
 
 CREATE TABLE rejected_rows (

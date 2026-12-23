@@ -70,7 +70,7 @@ def audit_fields(shipment):
 
 
 def parse_time(value):
-    value = (value or "").strip()
+    value = str(value or "").strip()
     if not value:
         raise ValidationError("event_time is empty")
     for fmt in ("%Y-%m-%dT%H:%M:%S", "%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M", "%Y-%m-%d %H:%M"):
@@ -96,31 +96,29 @@ def next_ref():
     return f"SHP-{n:06d}"
 
 
-def validate_shipment_fields(data, partial=False):
+def validate_shipment_fields(data):
     """Return cleaned shipment fields or raise ValidationError."""
     cfg = current_app.config
     clean = {}
-    for field in ("customer_name", "origin_depot", "destination", "category", "weight_kg"):
-        value = (str(data.get(field) or "")).strip()
-        if not value:
-            if partial:
-                continue
+    for field in ("customer_name", "customer_phone", "origin_depot", "destination", "category", "weight_kg"):
+        clean[field] = str(data.get(field) or "").strip() or None
+        if clean[field] is None and field != "customer_phone":
             raise ValidationError(f"{field} is required")
-        clean[field] = value
-    if "origin_depot" in clean and clean["origin_depot"] not in cfg["DEPOTS"]:
+    for field in ("customer_name", "customer_phone", "destination"):
+        longest = Shipment.__table__.c[field].type.length
+        if len(clean[field] or "") > longest:
+            raise ValidationError(f"{field} must have at most {longest} characters")
+    if clean["origin_depot"] not in cfg["DEPOTS"]:
         raise ValidationError(f"origin_depot must be one of {', '.join(cfg['DEPOTS'])}")
-    if "category" in clean and clean["category"] not in cfg["CATEGORIES"]:
+    if clean["category"] not in cfg["CATEGORIES"]:
         raise ValidationError(f"category must be one of {', '.join(cfg['CATEGORIES'])}")
-    if "weight_kg" in clean:
-        try:
-            w = Decimal(clean["weight_kg"])
-        except InvalidOperation:
-            raise ValidationError("weight_kg must be a number")
-        if w <= 0 or w > 30000:
-            raise ValidationError("weight_kg must be between 0 and 30000")
-        clean["weight_kg"] = w
-    if data.get("customer_phone"):
-        clean["customer_phone"] = str(data["customer_phone"]).strip()[:30]
+    try:
+        clean["weight_kg"] = Decimal(clean["weight_kg"])
+        in_range = Decimal("0.01") <= clean["weight_kg"] <= 30000   # stored with 2 decimals
+    except InvalidOperation:                                        # not a number, or "nan"
+        raise ValidationError("weight_kg must be a number")
+    if not in_range:
+        raise ValidationError("weight_kg must be between 0.01 and 30000")
     return clean
 
 
@@ -163,7 +161,7 @@ def add_shipment(data, source="ui"):
 
 
 def update_shipment(shipment, data):
-    clean = validate_shipment_fields(data, partial=True)
+    clean = validate_shipment_fields(data)
     before = audit_fields(shipment)
     for k, v in clean.items():
         setattr(shipment, k, v)
@@ -181,6 +179,18 @@ def delete_shipment(shipment):
     db.session.delete(shipment)
 
 
+def check_update(status, depot, note):
+    """Return (status, note), cleaned, or raise ValidationError. For updates from people, the API and the queue."""
+    status, note = str(status or "").strip().upper(), str(note or "").strip() or None
+    if status not in STATUSES:
+        raise ValidationError(f"Unknown status '{status}'")
+    if depot not in current_app.config["DEPOTS"]:
+        raise ValidationError(f"Unknown depot '{depot}'")
+    if len(note or "") > 255:
+        raise ValidationError("note must have at most 255 characters")
+    return status, note
+
+
 def is_repeat(shipment, status, depot):
     """The same step sent again, e.g. Save clicked twice: nothing new, and not an error."""
     if status != shipment.current_status or not shipment.milestones:
@@ -195,11 +205,8 @@ def record_milestone(shipment, status, depot, note=None, event_time=None, source
     """
     if outage_enabled():
         raise SimulatedOutage("Database write failed (simulated outage)")
-    status = (status or "").strip().upper()
-    if status not in STATUSES:
-        raise ValidationError(f"Unknown status '{status}'")
-    if depot not in current_app.config["DEPOTS"]:
-        raise ValidationError(f"Unknown depot '{depot}'")
+    # Lock the shipment and read it again, so of two updates sent at the same moment the second sees the first
+    db.session.refresh(shipment, with_for_update=True)
     event_time = event_time or utcnow()
     key = idempotency_key(shipment.shipment_ref, status, event_time)
     existing = Milestone.query.filter_by(idempotency_key=key).first()
@@ -257,11 +264,6 @@ def queue_counts():
 def send_milestone_to_queue(queue_url, shipment, status, depot, note, event_time, source):
     """Flow 4: check what can be checked now (so the user gets 400/409 at once), then
     put the update on the FIFO queue for the SQS worker. Returns "sent" or "duplicate"."""
-    status = (status or "").strip().upper()
-    if status not in STATUSES:
-        raise ValidationError(f"Unknown status '{status}'")
-    if depot not in current_app.config["DEPOTS"]:
-        raise ValidationError(f"Unknown depot '{depot}'")
     key = idempotency_key(shipment.shipment_ref, status, event_time)
     if Milestone.query.filter_by(idempotency_key=key).first() or is_repeat(shipment, status, depot):
         return "duplicate"
@@ -286,13 +288,8 @@ def queue_unchecked(ref, status, depot, note, event_time, source):
     queue_url = milestone_queue_url()
     if not queue_url:
         raise DatabaseDown("no queue is configured")
-    ref, status = (ref or "").strip().upper(), (status or "").strip().upper()
     if not REF_RE.match(ref):
         raise ValidationError(f"shipment_ref '{ref}' must look like SHP-000123")
-    if status not in STATUSES:
-        raise ValidationError(f"Unknown status '{status}'")
-    if depot not in current_app.config["DEPOTS"]:
-        raise ValidationError(f"Unknown depot '{depot}'")
     try:
         enqueue_milestone(queue_url, ref, status, depot, note, event_time, source)
     except Exception as exc:  # noqa: BLE001 - nothing left that could keep the update
@@ -308,6 +305,8 @@ def submit_milestone(ref, status, depot, note=None, event_time=None, source="ui"
     written directly, and parked in the retry queue if the database write fails.
     If the database is down, the update is queued unchecked ("held", HTTP 202).
     """
+    ref = str(ref or "").strip().upper()
+    status, note = check_update(status, depot, note)
     event_time = event_time or utcnow()   # fixed here, so every attempt has the same idempotency key
     if not g.db_down:
         try:
@@ -350,14 +349,22 @@ def enqueue_retry(payload, error):
 
 
 def run_retry_worker(limit=50):
-    """Replay pending updates. Backoff 1, 2, 4, 8 min; after max attempts -> FAILED (like a DLQ)."""
+    """Replay pending updates. Backoff 1, 2, 4, 8 min; after max attempts -> FAILED (like a DLQ).
+    Like the FIFO queue, a later update for a shipment waits for the earlier one."""
     max_attempts = current_app.config["RETRY_MAX_ATTEMPTS"]
     now = utcnow()
-    items = (RetryItem.query.filter(RetryItem.state == "PENDING", RetryItem.next_attempt_at <= now)
-             .order_by(RetryItem.created_at, RetryItem.id).limit(limit).all())
     stats = {"done": 0, "retrying": 0, "failed": 0}
-    for item in items:
+    waiting = set()   # shipments with an earlier update that is not saved yet
+    for item in RetryItem.query.filter_by(state="PENDING").order_by(RetryItem.created_at, RetryItem.id).all():
+        if sum(stats.values()) >= limit:
+            break
+        db.session.refresh(item, with_for_update=True)   # both servers run this job every minute
         p = item.payload
+        if item.state != "PENDING":
+            continue
+        if p["shipment_ref"] in waiting or item.next_attempt_at > now:
+            waiting.add(p["shipment_ref"])
+            continue
         item.attempts += 1
         try:
             shipment = Shipment.query.filter_by(shipment_ref=p["shipment_ref"]).first()
@@ -377,29 +384,31 @@ def run_retry_worker(limit=50):
             else:
                 item.next_attempt_at = now + timedelta(minutes=2 ** (item.attempts - 1))
                 stats["retrying"] += 1
+                waiting.add(p["shipment_ref"])
         db.session.commit()
     return stats
 
 
 # ---------------------------------------------------------------- CSV import
-def read_csv(file_bytes):
+def read_csv(file_bytes, depot):
     """Rows of a depot file, or ValidationError when the file itself is not usable."""
+    if depot not in current_app.config["DEPOTS"]:
+        raise ValidationError(f"Unknown depot '{depot}'")
     try:
-        text = file_bytes.decode("utf-8-sig")
+        reader = csv.DictReader(io.StringIO(file_bytes.decode("utf-8-sig")))
+        missing = [c for c in CSV_COLUMNS if c not in (reader.fieldnames or [])]
+        if missing:
+            raise ValidationError(f"Missing column(s): {', '.join(missing)}")
+        return [{c: row.get(c) or "" for c in CSV_COLUMNS} for row in reader]
     except UnicodeDecodeError:
         raise ValidationError("File is not UTF-8 text")
-    reader = csv.DictReader(io.StringIO(text))
-    missing = [c for c in CSV_COLUMNS if c not in (reader.fieldnames or [])]
-    if missing:
-        raise ValidationError(f"Missing column(s): {', '.join(missing)}")
-    return reader
+    except csv.Error as exc:
+        raise ValidationError(f"File is not a readable CSV: {exc}")
 
 
 def upload_batch(file_bytes, filename, depot):
     """Flow 1: put the file in raw/, where the Lambda validator picks it up. Returns the stored name."""
-    read_csv(file_bytes)
-    if depot not in current_app.config["DEPOTS"]:
-        raise ValidationError(f"Unknown depot '{depot}'")
+    read_csv(file_bytes, depot)
     stem = secure_filename(filename.rsplit(".", 1)[0])[:40] or "batch"
     # A new name for every upload, so files with the same name never overwrite each other
     name = f"{utcnow():%Y%m%dT%H%M%S}-{secrets.token_hex(2)}_{depot}_{stem}.csv"
@@ -442,24 +451,25 @@ def reject_queued_row(msg, reason):
 
 
 def import_csv(file_bytes, filename, depot):
-    """Validate a depot batch row by row. Valid rows are applied, bad rows are stored with a reason."""
-    reader = read_csv(file_bytes)
+    """Validate a depot batch row by row. Valid rows are applied, bad rows are stored with a reason.
+    The rules are the same as in the Lambda validator (cfn/3-events.yaml)."""
+    rows, filename = read_csv(file_bytes, depot), filename[-200:]
     batch = ImportBatch(filename=filename, depot=depot, total_rows=0, accepted=0, rejected=0)
     db.session.add(batch)
     db.session.flush()
 
     seen = set()
-    for i, row in enumerate(reader, start=2):  # row 1 = header
+    for i, row in enumerate(rows, start=2):  # row 1 = header
         batch.total_rows += 1
-        raw = ",".join((row.get(c) or "") for c in CSV_COLUMNS)
+        raw = ",".join(row.values())
         try:
-            ref = (row.get("shipment_ref") or "").strip().upper()
+            ref = row["shipment_ref"].strip().upper()
             if not REF_RE.match(ref):
                 raise ValidationError(f"shipment_ref '{ref}' must look like SHP-000123")
-            status = (row.get("status") or "").strip().upper()
+            status = row["status"].strip().upper()
             if status not in STATUSES:
                 raise ValidationError(f"unknown status '{status}'")
-            event_time = parse_time(row.get("event_time"))
+            event_time = parse_time(row["event_time"])
             key = idempotency_key(ref, status, event_time)
             if key in seen:
                 raise ValidationError("duplicate row in this file")
@@ -468,10 +478,9 @@ def import_csv(file_bytes, filename, depot):
             seen.add(key)
 
             # Check every rule before writing anything, so a bad row never leaves partial data.
+            row_depot = validate_shipment_fields(row)["origin_depot"]
             shipment = Shipment.query.filter_by(shipment_ref=ref).first()
-            row_depot = (row.get("origin_depot") or "").strip() or depot
             if shipment is None:
-                validate_shipment_fields(row)
                 if status not in ("CREATED", "DISPATCHED"):
                     raise TransitionError(f"new shipment cannot start at {status}")
             else:
@@ -479,8 +488,6 @@ def import_csv(file_bytes, filename, depot):
                     raise TransitionError("shipment already exists")
                 if status not in TRANSITIONS[shipment.current_status]:
                     raise TransitionError(f"cannot move from {shipment.current_status} to {status}")
-            if row_depot not in current_app.config["DEPOTS"]:
-                raise ValidationError(f"unknown depot '{row_depot}'")
             if outage_enabled():
                 raise SimulatedOutage("processing failed (simulated outage) - re-import later")
 

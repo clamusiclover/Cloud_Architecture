@@ -13,12 +13,12 @@ Running it again loads nothing new.
 import csv
 import hashlib
 import random
-from collections import Counter
+from collections import Counter, defaultdict
 from datetime import datetime, timedelta
 from pathlib import Path
 
 from app.models import TRANSITIONS, Milestone, Shipment, db
-from app.services import idempotency_key
+from app.services import ValidationError, idempotency_key, validate_shipment_fields, write_audit
 
 LEGACY_DIR = Path(__file__).resolve().parent.parent / "sample_data" / "legacy"
 SHIPMENTS, EVENTS, SUMS = "legacy_shipments.csv", "legacy_events.csv", "SHA256SUMS.txt"
@@ -83,17 +83,29 @@ def read_source(folder):
 
 
 def when(text):
-    return datetime.strptime(text, "%d/%m/%Y %H:%M")
+    """The time, or None when it is missing or unreadable."""
+    try:
+        return datetime.strptime(text, "%d/%m/%Y %H:%M")
+    except ValueError:
+        return None
 
 
 def cleanse(ships, events):
-    """Map legacy values to the new schema. Returns (shipments, history rows, cleansing report)."""
+    """Map legacy values to the new schema. Returns (shipments, history rows, cleansing report).
+    A history row that cannot be used is reported. A shipment that cannot be used stops the migration."""
     report = []
     new = {s["ship_no"]: {"shipment_ref": f"SHP-{int(s['ship_no']):06d}", "customer_name": s["cust"],
-                          "origin_depot": SITE_MAP[s["depot_code"]], "destination": s["dest"], "category": s["type"],
+                          "origin_depot": SITE_MAP.get(s["depot_code"]), "destination": s["dest"], "category": s["type"],
                           "weight_kg": s["kg"], "created_at": when(s["booked_at"])} for s in ships}
+    for no, s in new.items():
+        try:
+            validate_shipment_fields(s)
+        except ValidationError as exc:
+            raise MigrationError(f"ship_no {no}: {exc}") from exc
+        if s["created_at"] is None:
+            raise MigrationError(f"ship_no {no}: booked_at is missing or not a time")
     history, seen, current = [], set(), {}
-    for e in sorted(events, key=lambda x: (x["ship_no"], when(x["happened_at"]), int(x["event_id"]))):
+    for e in sorted(events, key=lambda x: (x["ship_no"], when(x["happened_at"]) or datetime.max, int(x["event_id"]))):
         def flag(kind, detail, eid=e["event_id"]):
             report.append({"event_id": eid, "kind": kind, "detail": detail})
         if e["ship_no"] not in new:
@@ -104,6 +116,9 @@ def cleanse(ships, events):
             flag("unknown status", e["state"])
             continue
         ref, t = new[e["ship_no"]]["shipment_ref"], when(e["happened_at"])
+        if t is None or e["site"] not in SITE_MAP:
+            flag("missing value", f"{ref} site '{e['site']}', time '{e['happened_at']}'")
+            continue
         key = idempotency_key(ref, status, t)
         if key in seen:
             flag("duplicate", f"{key} (earliest kept)")
@@ -115,7 +130,9 @@ def cleanse(ships, events):
             flag("invalid transition", f"{ref} {before} to {status} (loaded and flagged)")
         current[ref] = status
         history.append({"ref": ref, "status": status, "depot": SITE_MAP[e["site"]], "event_time": t, "note": note, "key": key})
-    for s in new.values():
+    for no, s in new.items():
+        if s["shipment_ref"] not in current:
+            raise MigrationError(f"ship_no {no}: no usable history row")
         s["current_status"] = current[s["shipment_ref"]]
     return list(new.values()), history, report
 
@@ -142,6 +159,8 @@ def load(shipments, history):
             db.session.add(Milestone(shipment_id=existing[h["ref"]].id, status=h["status"], depot=h["depot"], note=h["note"],
                                      event_time=h["event_time"], source=SOURCE, idempotency_key=h["key"]))
             added[1] += 1
+    if any(added):
+        write_audit("migrate", "legacy records", None, {"shipments": added[0], "history_rows": added[1]})
     db.session.flush()
     db.session.expire_all()
     return added
@@ -154,8 +173,14 @@ def reconcile(src_ships, src_events, shipments, history, report):
     hist = (db.session.query(Shipment.shipment_ref, Milestone.status, Milestone.depot, Milestone.event_time)
             .join(Milestone, Milestone.shipment_id == Shipment.id).filter(Milestone.source == SOURCE).all())
     dropped = sum(r["kind"] != "invalid transition" for r in report)
+    source_rows, target_rows = defaultdict(list), defaultdict(list)
+    for h in history:
+        source_rows[h["ref"]].append((h["status"], h["depot"], h["event_time"]))
+    for ref, *row in hist:
+        target_rows[ref].append(tuple(row))
     same = sum(all(str(getattr(rows[s["shipment_ref"]], f)) == str(s[f]) for f in ("customer_name", "origin_depot", "destination", "category", "created_at"))
-               and float(rows[s["shipment_ref"]].weight_kg) == float(s["weight_kg"]) for s in shipments if s["shipment_ref"] in rows)
+               and float(rows[s["shipment_ref"]].weight_kg) == float(s["weight_kg"])
+               and sorted(source_rows[s["shipment_ref"]]) == sorted(target_rows[s["shipment_ref"]]) for s in shipments if s["shipment_ref"] in rows)
     latest = {}
     for ref, status, _, t in sorted(hist, key=lambda x: x[3]):
         latest[ref] = status
@@ -164,7 +189,7 @@ def reconcile(src_ships, src_events, shipments, history, report):
               ("Shipments per depot", dict(Counter(SITE_MAP[s["depot_code"]] for s in src_ships)), dict(Counter(s.origin_depot for s in rows.values()))),
               ("History rows (source minus rejected and duplicate)", len(src_events) - dropped, len(hist)),
               ("History rows per status", dict(Counter(h["status"] for h in history)), dict(Counter(h[1] for h in hist))),
-              ("Shipments with every field equal", len(src_ships), same),
+              ("Shipments with every field and history row equal", len(src_ships), same),
               ("Latest status matches last event", len(rows), sum(latest.get(r) == s.current_status for r, s in rows.items())),
               ("History rows without a shipment", 0, orphans)]
     return [(n, a, b, a == b) for n, a, b in checks]

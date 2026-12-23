@@ -104,6 +104,22 @@ Resources:
         - { Key: Project, Value: CT141-S04 }
         - { Key: Owner, Value: !Ref Owner }
 
+  ReplicaLagAlarm:                       # A2 Table 20 (R23). It has no email: the SNS topic is in us-east-1
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "${ProjectName}-replica-lag"
+      AlarmDescription: The copy is more than 300 seconds behind the main database, so the 5-minute RPO is at risk.
+      Namespace: AWS/RDS
+      MetricName: ReplicaLag
+      Dimensions:
+        - { Name: DBInstanceIdentifier, Value: !Ref ReadReplica }
+      Statistic: Maximum
+      Period: 60
+      EvaluationPeriods: 1
+      Threshold: 300
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+
 Outputs:
   ReplicaEndpoint:
     Value: !GetAtt ReadReplica.Endpoint.Address

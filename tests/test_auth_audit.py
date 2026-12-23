@@ -96,6 +96,15 @@ def test_tc29_seed_creates_demo_users_once(app, monkeypatch):
     assert {u.username: u.password_hash for u in User.query} == before
 
 
+def test_tc53_new_users_and_role_changes_are_in_the_audit_log(app):
+    auth.save_user("new1", "cs", PASSWORD)
+    auth.save_user("new1", "operator", PASSWORD + "x")
+    log = entries("user:new1")
+    assert [(a.action, a.who, a.before_data, a.after_data) for a in log] == [
+        ("user", "system", None, {"role": "cs"}), ("user", "system", {"role": "cs"}, {"role": "operator"})]
+    assert PASSWORD not in str([a.after_data for a in log])
+
+
 # ---------------------------------------------------------------- roles (A2 Table 15)
 def test_tc30_roles_can_only_do_their_own_job(client, login_as):
     operator, cs = login_as("operator"), login_as("cs")

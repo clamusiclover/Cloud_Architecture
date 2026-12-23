@@ -2,7 +2,7 @@ AWSTemplateFormatVersion: "2010-09-09"
 Description: >-
   CT141 Scenario 04 (A3 Learner Lab) - stack 5 of 5: monitoring and backup.
   Owner: Member 3 (Event Processing & Ops). CloudWatch dashboard (EC2 CPU,
-  ALB requests/5xx/healthy hosts, SQS queue + DLQ depth, Lambda, RDS) and
+  ALB requests/5xx/healthy hosts, API response time, SQS queue + DLQ depth, Lambda, RDS) and
   alarms that notify the SNS ops topic. The DLQ alarm lives in stack 3.
   NEW in A3: an AWS Backup plan that backs up the RDS instance daily into a
   vault encrypted with the stack 0 KMS key. Needs stacks 0 and 2-4.
@@ -64,19 +64,37 @@ Resources:
               - "arn:aws:rds:${AWS::Region}:${AWS::AccountId}:db:${DbId}"
               - DbId: !ImportValue { "Fn::Sub": "${ProjectName}-DbInstanceId" }
 
+  # ---------------------------------------------------------------- alarms (A2 Table 20)
   Alb5xxAlarm:
     Type: AWS::CloudWatch::Alarm
     Properties:
       AlarmName: !Sub "${ProjectName}-alb-5xx"
-      AlarmDescription: The app returned more than 5 server errors in 5 minutes.
-      Namespace: AWS/ApplicationELB
-      MetricName: HTTPCode_Target_5XX_Count
-      Dimensions:
-        - { Name: LoadBalancer, Value: !ImportValue { "Fn::Sub": "${ProjectName}-AlbFullName" } }
-      Statistic: Sum
-      Period: 300
+      AlarmDescription: More than 1% of the requests in 5 minutes ended in a server error from the app.
+      Metrics:
+        - Id: error_rate
+          Label: Server errors, % of requests
+          Expression: 100 * errors / requests
+          ReturnData: true
+        - Id: errors
+          ReturnData: false
+          MetricStat:
+            Metric:
+              Namespace: AWS/ApplicationELB
+              MetricName: HTTPCode_Target_5XX_Count
+              Dimensions: [{ Name: LoadBalancer, Value: !ImportValue { "Fn::Sub": "${ProjectName}-AlbFullName" } }]
+            Period: 300
+            Stat: Sum
+        - Id: requests
+          ReturnData: false
+          MetricStat:
+            Metric:
+              Namespace: AWS/ApplicationELB
+              MetricName: RequestCount
+              Dimensions: [{ Name: LoadBalancer, Value: !ImportValue { "Fn::Sub": "${ProjectName}-AlbFullName" } }]
+            Period: 300
+            Stat: Sum
       EvaluationPeriods: 1
-      Threshold: 5
+      Threshold: 1
       ComparisonOperator: GreaterThanThreshold
       TreatMissingData: notBreaching
       AlarmActions: [!ImportValue { "Fn::Sub": "${ProjectName}-AlertsTopicArn" }]
@@ -135,6 +153,40 @@ Resources:
       AlarmActions: [!ImportValue { "Fn::Sub": "${ProjectName}-AlertsTopicArn" }]
       OKActions: [!ImportValue { "Fn::Sub": "${ProjectName}-AlertsTopicArn" }]
 
+  DbCpuAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "${ProjectName}-db-cpu"
+      AlarmDescription: The database CPU was above 80% for 5 minutes.
+      Namespace: AWS/RDS
+      MetricName: CPUUtilization
+      Dimensions:
+        - { Name: DBInstanceIdentifier, Value: !ImportValue { "Fn::Sub": "${ProjectName}-DbInstanceId" } }
+      Statistic: Average
+      Period: 60
+      EvaluationPeriods: 5
+      Threshold: 80
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!ImportValue { "Fn::Sub": "${ProjectName}-AlertsTopicArn" }]
+
+  DbStorageAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "${ProjectName}-db-storage"
+      AlarmDescription: The database has less than 10 GB of free storage left (of 20 GB).
+      Namespace: AWS/RDS
+      MetricName: FreeStorageSpace      # in bytes
+      Dimensions:
+        - { Name: DBInstanceIdentifier, Value: !ImportValue { "Fn::Sub": "${ProjectName}-DbInstanceId" } }
+      Statistic: Minimum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 10737418240
+      ComparisonOperator: LessThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!ImportValue { "Fn::Sub": "${ProjectName}-AlertsTopicArn" }]
+
   ValidatorErrorsAlarm:
     Type: AWS::CloudWatch::Alarm
     Properties:
@@ -191,11 +243,19 @@ Resources:
                     ["AWS/Lambda", "Errors", "FunctionName", "${Fn}"],
                     ["AWS/Lambda", "Duration", "FunctionName", "${Fn}", {"stat": "Average", "yAxis": "right"}]
                   ]}},
-                {"type": "metric", "x": 0, "y": 12, "width": 24, "height": 6, "properties": {
-                  "title": "RDS MySQL", "region": "${AWS::Region}", "stat": "Average", "period": 60,
+                {"type": "metric", "x": 0, "y": 12, "width": 12, "height": 6, "properties": {
+                  "title": "API response time in seconds", "region": "${AWS::Region}", "period": 60,
+                  "metrics": [
+                    ["AWS/ApplicationELB", "TargetResponseTime", "LoadBalancer", "${Alb}", {"stat": "p95", "label": "95% of requests are faster than"}],
+                    ["AWS/ApplicationELB", "TargetResponseTime", "LoadBalancer", "${Alb}", {"stat": "Average", "label": "average"}]
+                  ],
+                  "annotations": {"horizontal": [{"label": "Target 2 s (R5)", "value": 2}]}}},
+                {"type": "metric", "x": 12, "y": 12, "width": 12, "height": 6, "properties": {
+                  "title": "Database health: CPU, connections and free storage", "region": "${AWS::Region}", "stat": "Average", "period": 60,
                   "metrics": [
                     ["AWS/RDS", "CPUUtilization", "DBInstanceIdentifier", "${Db}"],
-                    ["AWS/RDS", "DatabaseConnections", "DBInstanceIdentifier", "${Db}", {"yAxis": "right"}]
+                    ["AWS/RDS", "DatabaseConnections", "DBInstanceIdentifier", "${Db}"],
+                    ["AWS/RDS", "FreeStorageSpace", "DBInstanceIdentifier", "${Db}", {"yAxis": "right"}]
                   ]}},
                 {"type": "metric", "x": 0, "y": 18, "width": 24, "height": 6, "properties": {
                   "title": "STRETCH: read replica lag in us-west-2, seconds (empty unless STRETCH=true)", "region": "us-west-2", "stat": "Maximum", "period": 60,

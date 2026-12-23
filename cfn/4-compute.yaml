@@ -81,7 +81,7 @@ Resources:
         MetadataOptions: { HttpTokens: required }          # IMDSv2 only
         BlockDeviceMappings:                               # Learner Lab: gp2 only (AL2023 defaults to gp3)
           - DeviceName: /dev/xvda
-            Ebs: { VolumeType: gp2, VolumeSize: 8, DeleteOnTermination: true }
+            Ebs: { VolumeType: gp2, VolumeSize: 8, DeleteOnTermination: true, Encrypted: true }   # key: aws/ebs (R18)
         TagSpecifications:
           - ResourceType: instance
             Tags:
@@ -107,6 +107,8 @@ Resources:
                 unzip -o app.zip && rm app.zip
                 python3 -m venv .venv
                 .venv/bin/pip install -r requirements.txt
+                # Amazon's certificates for RDS, so the app only talks to the real database, over TLS (R17)
+                curl -fsS --retry 5 -o rds-ca.pem https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem
 
                 # DB credentials from Secrets Manager (LabRole). xtrace off so the
                 # password never reaches /var/log/cloud-init-output.log.
@@ -123,7 +125,7 @@ Resources:
                 SESSION_KEY=$(printf 'logitrack-session:%s' "$DB_PASS" | sha256sum | cut -d' ' -f1)
 
                 cat > .env <<ENV
-                DATABASE_URL=mysql+pymysql://$DB_USER:$DB_PASS@${DbHost}:3306/logistics
+                DATABASE_URL=mysql+pymysql://$DB_USER:$DB_PASS@${DbHost}:3306/logistics?ssl_ca=/opt/logitrack/rds-ca.pem
                 SECRET_KEY=$SESSION_KEY
                 SQS_QUEUE_URL=${QueueUrl}
                 SQS_DLQ_URL=${DlqUrl}
@@ -145,7 +147,8 @@ Resources:
                 After=network-online.target
                 [Service]
                 WorkingDirectory=/opt/logitrack
-                ExecStart=/opt/logitrack/.venv/bin/gunicorn -w 2 -b 0.0.0.0:80 --access-logfile /var/log/logitrack-access.log --error-logfile /var/log/logitrack-error.log run:app
+                # 120 s: a 1,500-row file on the direct route needs about 13,000 database calls
+                ExecStart=/opt/logitrack/.venv/bin/gunicorn -w 2 --timeout 120 -b 0.0.0.0:80 --access-logfile /var/log/logitrack-access.log --error-logfile /var/log/logitrack-error.log run:app
                 Restart=always
                 [Install]
                 WantedBy=multi-user.target
@@ -224,6 +227,8 @@ Resources:
         - !ImportValue { "Fn::Sub": "${ProjectName}-PublicSubnet2Id" }
       SecurityGroups:
         - !ImportValue { "Fn::Sub": "${ProjectName}-AlbSgId" }
+      LoadBalancerAttributes:
+        - { Key: idle_timeout.timeout_seconds, Value: "120" }   # same limit as gunicorn
       Tags:
         - { Key: Project, Value: CT141-S04 }
         - { Key: Owner, Value: !Ref Owner }

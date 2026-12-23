@@ -22,7 +22,8 @@ saves that report for the Import page.
 
 Messages for the same shipment share a FIFO message group, so they arrive in
 order. If one of them fails, the later ones from that group in the same batch are
-held back too, so DISPATCHED is never applied before its CREATED.
+held back too, so DISPATCHED is never applied before its CREATED. SQS counts a held message as
+received, so once the failed one is used up, the later ones are tried in the same round.
 """
 import json
 import time
@@ -51,12 +52,10 @@ def apply_message(msg):
     ref = str(msg.get("shipment_ref") or "").strip().upper()
     if not services.REF_RE.match(ref):
         raise services.ValidationError(f"shipment_ref '{ref}' must look like SHP-000123")
-    status = str(msg.get("status") or "").strip().upper()
-    if status not in services.STATUSES:
-        raise services.ValidationError(f"unknown status '{status}'")
     event_time = services.parse_time(str(msg.get("event_time") or "")[:19])
     depot = str(msg.get("depot") or msg.get("origin_depot") or "").strip()
-    note = msg.get("note") or (f"Imported from {msg['batch']} via SQS" if msg.get("batch") else None)
+    note = msg.get("note") or (f"Imported from {msg['batch']} via SQS"[:255] if msg.get("batch") else None)
+    status, note = services.check_update(msg.get("status"), depot, note)
     # CSV rows from the Lambda have no source -> "sqs"; UI/API updates (flow 4) -> "ui-sqs" / "api-sqs"
     source = f"{str(msg['source'])[:12]}-sqs" if msg.get("source") else SOURCE
 
@@ -117,7 +116,7 @@ def poll_once(sqs, queue_url, wait_seconds=20, max_messages=10, log=print):
                 services.reject_queued_row(body, exc)
             sqs.change_message_visibility(QueueUrl=queue_url, ReceiptHandle=m["ReceiptHandle"],
                                           VisibilityTimeout=PERMANENT_RETRY_SECONDS)
-            if group:
+            if group and int(receives) < MAX_RECEIVES:   # after the last try the next one in the group gets its turn
                 held_groups[group] = PERMANENT_RETRY_SECONDS
             stats["failed"] += 1
         except Exception as exc:  # noqa: BLE001 - database down / outage: leave it for a later retry

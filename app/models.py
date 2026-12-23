@@ -74,8 +74,9 @@ class Shipment(db.Model):
 
 class Milestone(db.Model):
     __tablename__ = "milestones"
+    __table_args__ = (db.Index("ix_milestones_shipment_event_time", "shipment_id", "event_time"),)
     id = db.Column(db.Integer, primary_key=True)
-    shipment_id = db.Column(db.Integer, db.ForeignKey("shipments.id"), nullable=False, index=True)
+    shipment_id = db.Column(db.Integer, db.ForeignKey("shipments.id"), nullable=False)
     status = db.Column(db.String(20), nullable=False)
     depot = db.Column(db.String(20), nullable=False)
     note = db.Column(db.String(255))
@@ -96,6 +97,7 @@ class Milestone(db.Model):
 
 class ImportBatch(db.Model):
     __tablename__ = "import_batches"
+    __table_args__ = (db.Index("ix_import_batches_depot_uploaded_at", "depot", "uploaded_at"),)
     id = db.Column(db.Integer, primary_key=True)
     filename = db.Column(db.String(255), nullable=False)
     depot = db.Column(db.String(20), nullable=False)
@@ -143,8 +145,8 @@ class AuditLog(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     at = db.Column(db.DateTime, nullable=False, default=utcnow, index=True)
     who = db.Column(db.String(60), nullable=False)     # username, "file:<name>" for depot files, or "system"
-    action = db.Column(db.String(30), nullable=False)  # create | update | delete | milestone | import | setting
-    entity = db.Column(db.String(60), nullable=False, index=True)  # shipment_ref, batch:<id> or a setting
+    action = db.Column(db.String(30), nullable=False)  # create | update | delete | milestone | upload | import | setting | user | migrate
+    entity = db.Column(db.String(60), nullable=False, index=True)  # shipment_ref, batch:<id>, file:<name>, user:<name> or a setting
     before_data = db.Column(db.JSON(none_as_null=True))
     after_data = db.Column(db.JSON(none_as_null=True))
 

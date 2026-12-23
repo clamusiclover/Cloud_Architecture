@@ -138,16 +138,16 @@ Resources:
           def parse_time(v):
               for f in FMTS:
                   try:
-                      return datetime.strptime(v.strip(), f)
+                      return datetime.strptime(v, f)
                   except ValueError:
                       pass
               raise ValueError(f"event_time '{v}' is not ISO format (YYYY-MM-DDTHH:MM:SS)")
 
           def check(r, seen):
-              ref = r["shipment_ref"].strip().upper()
+              ref = r["shipment_ref"].upper()
               if not REF.match(ref):
                   raise ValueError(f"shipment_ref '{ref}' must look like SHP-000123")
-              status = r["status"].strip().upper()
+              status = r["status"].upper()
               if status not in STATUSES:
                   raise ValueError(f"unknown status '{status}'")
               t = parse_time(r["event_time"])
@@ -155,22 +155,20 @@ Resources:
               if key in seen:
                   raise ValueError("duplicate row in this file")
               for c in COLS[1:6]:
-                  if not r[c].strip():
-                      raise ValueError(f"{c} is required")
-              if r["origin_depot"].strip() not in DEPOTS:
-                  raise ValueError(f"unknown depot '{r['origin_depot'].strip()}'")
-              if r["category"].strip() not in CATEGORIES:
-                  raise ValueError(f"unknown category '{r['category'].strip()}'")
+                  if not 0 < len(r[c]) <= 120:
+                      raise ValueError(f"{c} is required, at most 120 characters")
+              if r["origin_depot"] not in DEPOTS:
+                  raise ValueError(f"unknown depot '{r['origin_depot']}'")
+              if r["category"] not in CATEGORIES:
+                  raise ValueError(f"unknown category '{r['category']}'")
               try:
                   w = float(r["weight_kg"])
               except ValueError:
                   raise ValueError("weight_kg must be a number")
-              if not 0 < w <= 30000:
-                  raise ValueError("weight_kg must be between 0 and 30000")
+              if not 0.01 <= w <= 30000:
+                  raise ValueError("weight_kg must be between 0.01 and 30000")
               seen.add(key)
-              msg = {c: r[c].strip() for c in COLS}
-              msg.update(shipment_ref=ref, status=status, event_time=t.isoformat(), idempotency_key=key)
-              return msg
+              return dict(r, shipment_ref=ref, status=status, event_time=t.isoformat(), idempotency_key=key)
 
           def handler(event, context):
               for rec in event["Records"]:
@@ -185,7 +183,7 @@ Resources:
                       bad.append({"row": 1, "reason": "missing column(s): " + ", ".join(missing), "raw": ""})
                   else:
                       for i, row in enumerate(reader, start=2):
-                          row = {c: (row.get(c) or "") for c in COLS}
+                          row = {c: (row.get(c) or "").strip() for c in COLS}
                           try:
                               ok.append(dict(check(row, seen), batch=name, row_number=i))
                           except ValueError as exc:

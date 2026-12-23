@@ -5,8 +5,16 @@ from sqlalchemy import text
 from . import services
 from .auth import roles
 from .models import Shipment, db
+from .views import filtered_shipments
 
 bp = Blueprint("api", __name__)
+
+
+def json_body():
+    data = request.get_json(force=True, silent=True)
+    if not isinstance(data, dict):
+        raise services.ValidationError("the body must be a JSON object")
+    return data
 
 
 @bp.route("/health")
@@ -20,11 +28,8 @@ def health():
 
 @bp.route("/api/shipments", methods=["GET"])
 def list_shipments():
-    status = request.args.get("status")
-    q = Shipment.query
-    if status:
-        q = q.filter_by(current_status=status.upper())
-    return jsonify([s.to_dict() for s in q.order_by(Shipment.updated_at.desc()).limit(200)])
+    """?status= &origin_depot= &category= &q= &sort=, the same filters as the Shipments page. At most 200."""
+    return jsonify([s.to_dict() for s in filtered_shipments().limit(200)])
 
 
 @bp.route("/api/shipments/<ref>", methods=["GET"])
@@ -39,7 +44,7 @@ def get_shipment(ref):
 @roles("operator", "admin")
 def create_shipment():
     try:
-        s = services.add_shipment(request.get_json(force=True) or {}, source="api")
+        s = services.add_shipment(json_body(), source="api")
         return jsonify(s.to_dict()), 201
     except services.ValidationError as exc:
         db.session.rollback()
@@ -69,8 +74,8 @@ def add_milestone():
     201 recorded, 200 duplicate (idempotent), 202 sent to SQS (flow 4), held in SQS while the
     database is down or queued for retry, 400/409 invalid. Times are in UTC.
     """
-    data = request.get_json(force=True) or {}
     try:
+        data = json_body()
         event_time = services.parse_time(data["event_time"]) if data.get("event_time") else None
         result = services.submit_milestone(data.get("shipment_ref", ""), data.get("status"),
                                            data.get("depot"), data.get("note"), event_time, source="api")

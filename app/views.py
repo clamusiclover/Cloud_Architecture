@@ -19,6 +19,8 @@ STATUS_LABELS = {
     "CREATED": "Created", "DISPATCHED": "Dispatched", "IN_TRANSIT": "In transit",
     "ARRIVED": "Arrived", "DELIVERED": "Delivered",
 }
+# A filter that covers two statuses: everything that has left one depot and not reached the next
+STATUS_GROUPS = {"ON_THE_WAY": ["DISPATCHED", "IN_TRANSIT"]}
 STATUS_COLORS = {
     "CREATED": "#7C8CF8", "DISPATCHED": "#F2995E", "IN_TRANSIT": "#F6CD55",
     "ARRIVED": "#F27B7B", "DELIVERED": "#5BD88A",
@@ -70,7 +72,7 @@ def dashboard():
 
     by_status = dict(db.session.query(Shipment.current_status, func.count()).group_by(Shipment.current_status).all())
     total = sum(by_status.values())
-    in_transit = by_status.get("DISPATCHED", 0) + by_status.get("IN_TRANSIT", 0)
+    on_the_way = by_status.get("DISPATCHED", 0) + by_status.get("IN_TRANSIT", 0)
 
     new_cur = count_since(Shipment.query, Shipment.created_at, week)
     new_prev = count_since(Shipment.query, Shipment.created_at, prev_week, week)
@@ -85,8 +87,8 @@ def dashboard():
     kpis = [
         {"label": "Total shipments", "value": total, "delta": pct_change(new_cur, new_prev), "primary": True,
          "href": url_for("views.shipments")},
-        {"label": "In transit", "value": in_transit, "delta": pct_change(disp_cur, disp_prev),
-         "href": url_for("views.shipments", status="IN_TRANSIT")},
+        {"label": "On the way", "value": on_the_way, "delta": pct_change(disp_cur, disp_prev),
+         "href": url_for("views.shipments", status="ON_THE_WAY")},
         {"label": "Delivered", "value": by_status.get("DELIVERED", 0), "delta": pct_change(deliv_cur, deliv_prev),
          "href": url_for("views.shipments", status="DELIVERED")},
         {"label": "Rejected rows", "value": rej_cur, "delta": pct_change(rej_cur, rej_prev), "bad_up": True, "writers_only": True,
@@ -138,11 +140,9 @@ def filtered_shipments():
         like = f"%{term}%"
         q = q.filter(or_(Shipment.shipment_ref.ilike(like), Shipment.customer_name.ilike(like),
                          Shipment.destination.ilike(like)))
-    status = request.args.get("status")
-    if status == "IN_TRANSIT":  # card groups dispatched + in transit
-        q = q.filter(Shipment.current_status.in_(["DISPATCHED", "IN_TRANSIT"]))
-    elif status in STATUSES:
-        q = q.filter(Shipment.current_status == status)
+    status = request.args.get("status", "").upper()
+    if status:
+        q = q.filter(Shipment.current_status.in_(STATUS_GROUPS.get(status, [status])))
     for field in ("category", "origin_depot"):
         val = request.args.get(field)
         if val:
@@ -173,8 +173,8 @@ def shipments():
     cards = [
         {"key": "CREATED", "label": "Awaiting dispatch", "value": by_status.get("CREATED", 0),
          "delta": ms_delta(["CREATED"]), "cls": "c-blue"},
-        {"key": "IN_TRANSIT", "label": "In transit", "value": by_status.get("DISPATCHED", 0) + by_status.get("IN_TRANSIT", 0),
-         "delta": ms_delta(["DISPATCHED", "IN_TRANSIT"]), "cls": "c-orange"},
+        {"key": "ON_THE_WAY", "label": "On the way", "value": by_status.get("DISPATCHED", 0) + by_status.get("IN_TRANSIT", 0),
+         "delta": ms_delta(STATUS_GROUPS["ON_THE_WAY"]), "cls": "c-orange"},
         {"key": "ARRIVED", "label": "Arrived at depot", "value": by_status.get("ARRIVED", 0),
          "delta": ms_delta(["ARRIVED"]), "cls": "c-yellow"},
         {"key": "DELIVERED", "label": "Delivered", "value": by_status.get("DELIVERED", 0),
@@ -287,7 +287,7 @@ def milestone_add(ref):
             return render_template("unavailable.html", saved=True, ref=ref, status=status), 202
         msg = {"recorded": ("Milestone recorded.", "ok"),
                "duplicate": ("Duplicate update ignored (already recorded).", "warn"),
-               "sent": ("Update sent. It shows in the history once it is saved, usually within seconds.", "ok"),
+               "sent": ("Update queued. It shows in the history once it is saved, usually within seconds.", "ok"),
                "queued": ("Database unavailable - update saved to the retry queue.", "warn")}[result]
         flash(*msg)
     except (services.ValidationError, services.TransitionError) as exc:
@@ -297,6 +297,12 @@ def milestone_add(ref):
 
 
 # ------------------------------------------------------------------ CSV import
+@bp.app_errorhandler(413)
+def file_too_large(_exc):
+    flash("The file is larger than 2 MB. Split it and upload the parts.", "error")
+    return redirect(url_for("views.import_page"))
+
+
 @bp.route("/import", methods=["GET", "POST"])
 @roles("operator", "admin")
 def import_page():

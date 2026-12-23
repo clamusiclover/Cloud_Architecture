@@ -39,8 +39,9 @@ def create_app(test_config=None):
         app.config.update(test_config)
     if app.config["SQLALCHEMY_DATABASE_URI"].startswith("mysql"):
         # Give up quickly when RDS is down, so the page can answer and the update can be queued.
+        # READ COMMITTED: after waiting for a locked shipment, read what the other update has just saved.
         app.config["SQLALCHEMY_ENGINE_OPTIONS"] = {
-            "pool_pre_ping": True, "connect_args": {"connect_timeout": 5, "read_timeout": 30, "write_timeout": 30}}
+            "pool_pre_ping": True, "isolation_level": "READ COMMITTED", "connect_args": {"connect_timeout": 5, "read_timeout": 30, "write_timeout": 30}}
 
     os.makedirs(app.instance_path, exist_ok=True)
     db.init_app(app)

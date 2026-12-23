@@ -139,6 +139,7 @@ def save_user(username, role, password):
     if len(password) < MIN_PASSWORD:
         raise ValueError(f"password must have at least {MIN_PASSWORD} characters")
     user = User.query.filter_by(username=username).first()
+    services.write_audit("user", f"user:{username}", {"role": user.role} if user else None, {"role": role})
     if not user:
         user = User(username=username)
         db.session.add(user)

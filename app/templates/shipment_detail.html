@@ -54,7 +54,7 @@
   <div class="grid" style="gap:18px">
     {% for w in waiting %}
     <div class="card" role="status">
-      <div class="card-head"><h2>{{ STATUS_LABELS[w.status] }}, waiting</h2></div>
+      <div class="card-head"><h2>{{ STATUS_LABELS[w.status] }}, queued</h2></div>
       <p style="margin:0">Sent {{ w.sent_at|local('%H:%M') }} for {{ w.depot }}. {% if w.late %}This takes longer than usual. It may have been rejected, so ask IT to check the queue before you send it again.{% else %}It is safe in the queue, and this page updates by itself once it is saved.{% endif %}</p>
     </div>
     {% endfor %}

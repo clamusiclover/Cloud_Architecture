@@ -5,7 +5,7 @@
 set -euxo pipefail
 
 APP_BUCKET="logistics-poc-imports"          # bucket holding app/logistics-tracker.zip
-DATABASE_URL="mysql+pymysql://admin:CHANGE_ME@CHANGE_ME.rds.amazonaws.com:3306/logistics"
+DATABASE_URL="mysql+pymysql://admin:CHANGE_ME@CHANGE_ME.rds.amazonaws.com:3306/logistics?ssl_ca=/opt/logitrack/rds-ca.pem"
 DEMO_PASSWORD="CHANGE_ME"                   # first password of operator1, cs1 and admin1 (8+ characters)
 # Signs the login cookies. Derived from DATABASE_URL so that every instance behind the ALB has the same key.
 SECRET_KEY="$(printf 'logitrack-session:%s' "$DATABASE_URL" | sha256sum | cut -d' ' -f1)"
@@ -18,6 +18,8 @@ aws s3 cp "s3://${APP_BUCKET}/app/logistics-tracker.zip" app.zip
 unzip -o app.zip && rm app.zip
 python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt
+# Amazon's certificates for RDS, so the app only talks to the real database, over TLS
+curl -fsS --retry 5 -o rds-ca.pem https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem
 
 cat > .env <<ENV
 DATABASE_URL=${DATABASE_URL}
@@ -34,7 +36,7 @@ After=network-online.target
 
 [Service]
 WorkingDirectory=/opt/logitrack
-ExecStart=/opt/logitrack/.venv/bin/gunicorn -w 2 -b 0.0.0.0:80 --access-logfile /var/log/logitrack-access.log --error-logfile /var/log/logitrack-error.log run:app
+ExecStart=/opt/logitrack/.venv/bin/gunicorn -w 2 --timeout 120 -b 0.0.0.0:80 --access-logfile /var/log/logitrack-access.log --error-logfile /var/log/logitrack-error.log run:app
 Restart=always
 
 [Install]

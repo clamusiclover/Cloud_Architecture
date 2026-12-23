@@ -50,7 +50,7 @@
 <div class="filters">
   <span class="filter-ico">{{ icon('filter') }}</span>
   {% for k, v in active_filters %}
-    <span class="chip">{{ filter_labels[k] }}: {{ STATUS_LABELS.get(v, v) if k == 'status' else v }}<a href="{{ url_without(k) }}" title="Remove">✕</a></span>
+    <span class="chip">{{ filter_labels[k] }}: {{ STATUS_LABELS.get(v, v|replace('_', ' ')|capitalize) if k == 'status' else v }}<a href="{{ url_without(k) }}" title="Remove">✕</a></span>
   {% endfor %}
   {% if active_filters %}<a class="clear" href="{{ url_for('views.shipments') }}">Clear all ({{ active_filters|length }})</a>
   {% else %}<span class="clear">No filters</span>{% endif %}
@@ -64,7 +64,7 @@
 <table class="table">
   <thead><tr>
     <th style="width:38px"><input type="checkbox" aria-label="Select all"></th>
-    <th>Shipment no.</th><th>Customer</th><th>Category</th><th>Weight</th><th>Route</th><th>Last update (UTC)</th><th>Status</th><th style="width:48px"></th>
+    <th>Shipment no.</th><th>Customer</th><th>Category</th><th>Weight</th><th>Route</th><th>Last update (Malaysia)</th><th>Status</th><th style="width:48px"></th>
   </tr></thead>
   <tbody>
   {% for s in items %}

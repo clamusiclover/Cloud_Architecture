@@ -1,3 +1,5 @@
+import os
+
 import pytest
 
 from app import create_app
@@ -6,11 +8,17 @@ from app.models import User, db
 
 @pytest.fixture()
 def app(tmp_path):
-    app = create_app({"TESTING": True, "SQLALCHEMY_DATABASE_URI": f"sqlite:///{tmp_path/'test.db'}",
-                      "SECRET_KEY": "test"})
+    """SQLite by default. TEST_DATABASE_URL runs the same tests on MySQL, which is stricter
+    (column lengths, number ranges). It must be an empty throwaway database: every table is dropped."""
+    url = os.environ.get("TEST_DATABASE_URL") or f"sqlite:///{tmp_path/'test.db'}"
+    app = create_app({"TESTING": True, "SQLALCHEMY_DATABASE_URI": url, "SECRET_KEY": "test"})
     with app.app_context():
+        if not url.startswith("sqlite"):
+            db.drop_all()
+            db.create_all()
         yield app
         db.session.remove()
+        db.engine.dispose()
 
 
 @pytest.fixture()

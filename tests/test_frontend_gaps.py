@@ -100,9 +100,9 @@ def test_tc40_report_is_saved_once_and_late_rejections_are_added(client, s3):
     sqs = FakeSQS([msg("DELIVERED", "2026-11-28T09:00:00", row_number=2)])     # breaks a rule only the worker can check
     poll(sqs)
     assert RejectedRow.query.count() == 2                                     # still being retried
-    sqs.messages[0]["Attributes"]["ApproximateReceiveCount"] = "5"
-    poll(sqs)
-    poll(sqs)
+    for _ in range(5):
+        poll(sqs)
+    assert len(sqs.dead) == 1
     newest = ImportBatch.query.order_by(ImportBatch.uploaded_at.desc()).first()
     assert (newest.accepted, newest.rejected) == (0, 2)
     assert "cannot start at DELIVERED" in client.get("/import").get_data(as_text=True)
@@ -111,12 +111,19 @@ def test_tc40_report_is_saved_once_and_late_rejections_are_added(client, s3):
 def test_tc41_unusable_file_is_refused_and_s3_failure_falls_back(client, s3):
     assert "Missing column(s)" in upload(client, b"a,b\n1,2\n").get_data(as_text=True)
     assert "not UTF-8" in upload(client, b"\xff\xfe\x00").get_data(as_text=True)
+    header = open(SAMPLE, "rb").readline()
+    assert "not a readable CSV" in upload(client, header + b'"' + b"x" * 140_000).get_data(as_text=True)
+    big = upload(client, header + b"x" * (2 * 1024 * 1024)).get_data(as_text=True)
+    assert "larger than 2 MB" in big and "Import depot batch" in big
     assert not s3
 
     def broken(**kw):
         raise ConnectionError("S3 unreachable")
     s3.put_object = broken
-    assert "21 accepted, 7 rejected" in upload(client).get_data(as_text=True)
+    assert "21 accepted, 7 rejected" in upload(client, name="n" * 300 + ".csv").get_data(as_text=True)
+    bad_depot = client.post("/import", data={"depot": "D" * 30, "file": (io.BytesIO(open(SAMPLE, "rb").read()), "a.csv")},
+                            follow_redirects=True)
+    assert "Unknown depot" in bad_depot.get_data(as_text=True)
 
 
 # ---------------------------------------------------------------- gap 2: a real database outage
@@ -243,7 +250,7 @@ def test_tc48_dashboard_counts_by_malaysian_day(client):
 def test_tc49_a_repeated_save_is_a_duplicate_not_a_failure(client, queued):  # noqa: F811
     page = client.post(f"/shipments/{REF}/milestones", data={"status": "DISPATCHED", "depot": "DEP-A"},
                        follow_redirects=True).get_data(as_text=True)
-    assert "Dispatched, waiting" in page and "Save milestone" not in page      # nothing left to press
+    assert "Dispatched, queued" in page and "Save milestone" not in page      # nothing left to press
     late = (utcnow() + timedelta(minutes=1)).replace(second=5).isoformat()
     client.post("/api/milestones", json={"shipment_ref": REF, "status": "DISPATCHED", "depot": "DEP-A", "event_time": late})
     assert len(queued.sent) == 2
@@ -251,7 +258,7 @@ def test_tc49_a_repeated_save_is_a_duplicate_not_a_failure(client, queued):  # n
     assert (stats["recorded"], stats["duplicate"], stats["failed"]) == (1, 1, 0)
     assert history() == ["DISPATCHED", "CREATED"]
     page = client.get(f"/shipments/{REF}").get_data(as_text=True)
-    assert "Dispatched, waiting" not in page and "Save milestone" in page
+    assert "Dispatched, queued" not in page and "Save milestone" in page
 
     again = {"shipment_ref": REF, "status": "DISPATCHED", "depot": "DEP-A"}
     assert client.post("/api/milestones", json=again).status_code == 200
@@ -271,3 +278,28 @@ def test_tc50_templates_give_the_app_its_queue_and_bucket():
     assert group["HealthCheckType"] == "EC2"
     assert decode("cfn/3-events.yaml")[0]["Resources"]["StatusQueue"]["Properties"]["RedrivePolicy"][
         "maxReceiveCount"] == sqs_worker.MAX_RECEIVES
+
+
+def test_tc70_templates_follow_the_a2_security_and_alarm_tables():
+    decode = pytest.importorskip("cfnlint.decode").decode
+    data = decode("cfn/4-compute.yaml")[0]["Resources"]["LaunchTemplate"]["Properties"]["LaunchTemplateData"]
+    boot = data["UserData"]["Fn::Base64"]["Fn::Sub"][0]
+    # A2 section 6.2: the server gets Amazon's certificates first, then only connects over TLS, on an encrypted disk
+    assert boot.index("-o rds-ca.pem https://truststore.pki.rds.amazonaws.com/") < boot.index("?ssl_ca=/opt/logitrack/rds-ca.pem")
+    assert data["BlockDeviceMappings"][0]["Ebs"]["Encrypted"] is True
+    # A2 Table 20: metric -> threshold
+    found = {}
+    for path in ("cfn/3-events.yaml", "cfn/5-monitoring.yaml", "cfn/6-replica.yaml"):
+        for r in decode(path)[0]["Resources"].values():
+            if r["Type"] == "AWS::CloudWatch::Alarm":
+                p = r["Properties"]
+                found[(p.get("Namespace"), p.get("MetricName"))] = (p["ComparisonOperator"], p["Threshold"])
+                if "Metrics" in p:
+                    assert p["Metrics"][0]["Expression"] == "100 * errors / requests"
+    above, below = "GreaterThanThreshold", "LessThanThreshold"
+    assert found == {
+        ("AWS/SQS", "ApproximateNumberOfMessagesVisible"): (above, 0), ("AWS/SQS", "ApproximateAgeOfOldestMessage"): (above, 120),
+        (None, None): (above, 1), ("AWS/ApplicationELB", "UnHealthyHostCount"): (above, 0),
+        ("AWS/EC2", "CPUUtilization"): (above, 80), ("AWS/RDS", "CPUUtilization"): (above, 80),
+        ("AWS/RDS", "FreeStorageSpace"): (below, 10 * 1024 ** 3), ("AWS/RDS", "ReplicaLag"): (above, 300),
+        ("AWS/Lambda", "Errors"): (above, 0)}

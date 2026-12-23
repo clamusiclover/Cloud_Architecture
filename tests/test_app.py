@@ -1,6 +1,13 @@
 """Functional tests that double as A3 test evidence (run: pytest -v)."""
+import re
+import threading
+from datetime import timedelta
+
+import pytest
+from sqlalchemy import inspect
+
 from app import services
-from app.models import ImportBatch, Milestone, RetryItem, Shipment, db
+from app.models import ImportBatch, Milestone, RetryItem, Shipment, db, utcnow
 
 SHIP = {"customer_name": "Test Customer", "origin_depot": "DEP-A", "destination": "Ipoh Distribution",
         "category": "Parcel", "weight_kg": "12.5"}
@@ -109,3 +116,139 @@ def test_tc10_web_forms_create_edit_and_record_milestone(client):
     assert Shipment.query.filter_by(shipment_ref=ref).one().current_status == "DISPATCHED"
     page = client.get(f"/shipments/{ref}").get_data(as_text=True)
     assert "Truck TRK-07" in page and "Dispatched" in page
+
+
+# ---------------------------------------------------------------- shipments: bad input, editing, search (R2, R5, R8)
+@pytest.mark.parametrize("field, value", [
+    ("customer_name", "x" * 121), ("destination", "x" * 121), ("customer_phone", "1" * 31),
+    ("weight_kg", "nan"), ("weight_kg", "0.001"), ("weight_kg", "30000.01")])
+def test_tc54_values_the_database_cannot_store_are_refused(client, field, value):
+    r = client.post("/api/shipments", json=dict(SHIP, **{field: value}))
+    assert r.status_code == 400 and field in r.get_json()["error"]
+    assert Shipment.query.count() == 0
+    assert client.post("/api/shipments", json=dict(SHIP, customer_name="x" * 120, weight_kg="0.01")).status_code == 201
+
+
+@pytest.mark.parametrize("url", ["/api/shipments", "/api/milestones"])
+@pytest.mark.parametrize("body", ["[1]", '"text"', "{not json", ""])
+def test_tc55_api_body_must_be_a_json_object(client, url, body):
+    r = client.post(url, data=body, content_type="application/json")
+    assert r.status_code == 400 and r.get_json()["error"]
+
+
+def test_tc56_edit_can_clear_the_phone_but_not_a_required_field(client):
+    client.post("/shipments/new", data=dict(SHIP, customer_phone="012-000 1234"))
+    client.post("/shipments/SHP-000001/edit", data=dict(SHIP, customer_phone=""))
+    assert Shipment.query.one().customer_phone is None
+    page = client.post("/shipments/SHP-000001/edit", data=dict(SHIP, customer_name=" ")).text
+    assert "customer_name is required" in page
+    db.session.expire_all()
+    assert Shipment.query.one().customer_name == SHIP["customer_name"]
+
+
+def test_tc57_every_status_link_shows_as_many_shipments_as_its_number(client):
+    for steps in ([], ["DISPATCHED"], ["DISPATCHED"], ["DISPATCHED", "IN_TRANSIT"]):
+        ref = make(client)
+        for status in steps:
+            client.post("/api/milestones", json={"shipment_ref": ref, "status": status, "depot": "DEP-A"})
+
+    def listed(href):
+        return int(re.search(r"<b>(\d+)</b> shipments", client.get(href.replace("&amp;", "&")).text)[1])
+
+    home, page = client.get("/").text, client.get("/shipments").text
+    legend = re.findall(r'<a href="([^"]+)">([^<]+)</a><b>(\d+)</b>', home)
+    assert [n for _, _, n in legend] == ["1", "2", "1", "0", "0"]
+    cards = re.findall(r'<a class="scard[^"]*" href="([^"]+)">\s*<div class="band">([^<]+)</div>\s*'
+                       r'<div class="body"><span class="n">(\d+)<', page)
+    assert [(label, n) for _, label, n in cards] == [
+        ("Awaiting dispatch", "1"), ("On the way", "3"), ("Arrived at depot", "0"), ("Delivered", "0")]
+    for href, label, number in legend + cards:
+        assert listed(href) == int(number), label
+    assert "Last update (Malaysia)" in page                       # the times on this page are local
+
+
+def test_tc58_api_search_and_filters(client):
+    first, second = make(client), make(client)
+    client.post("/api/shipments", json=dict(SHIP, customer_name="Kris Payer", origin_depot="DEP-B"))
+    client.post("/api/milestones", json={"shipment_ref": second, "status": "DISPATCHED", "depot": "DEP-A"})
+
+    def refs(query):
+        return sorted(s["shipment_ref"] for s in client.get(f"/api/shipments?{query}").get_json())
+
+    assert refs("status=dispatched") == [second]
+    assert refs("status=CREATED&origin_depot=DEP-A") == [first]
+    assert refs("q=kris") == ["SHP-000003"]
+    assert refs("status=LOST") == []
+
+
+def test_tc59_indexes_match_table_12_of_the_design(app):
+    found = {t: [i["column_names"] for i in inspect(db.engine).get_indexes(t)]
+             for t in ("shipments", "milestones", "import_batches", "audit_log")}
+    assert ["current_status"] in found["shipments"]
+    assert ["shipment_id", "event_time"] in found["milestones"]
+    assert ["depot", "uploaded_at"] in found["import_batches"]
+    assert ["entity"] in found["audit_log"]
+
+
+# ---------------------------------------------------------------- milestones: bad input and two people at once (R3, R4)
+@pytest.mark.parametrize("change", [
+    {"shipment_ref": 0}, {"shipment_ref": None}, {"shipment_ref": ["SHP-000001"]}, {"status": 7}, {"depot": ["DEP-A"]},
+    {"event_time": 123}, {"note": "n" * 256}])
+def test_tc60_bad_milestone_values_are_refused(client, change):
+    ref = make(client)
+    body = {"shipment_ref": ref, "status": "DISPATCHED", "depot": "DEP-A"}
+    r = client.post("/api/milestones", json=dict(body, **change))
+    assert r.status_code == 400 and r.get_json()["error"]
+    assert Milestone.query.count() == 1                           # MySQL reads the number 0 as "any shipment"
+    assert client.post("/api/milestones", json=dict(body, note="n" * 255)).status_code == 201
+
+
+def test_tc61_same_step_from_many_people_at_once_is_stored_once(app, login_as):
+    if db.engine.dialect.name == "sqlite":
+        pytest.skip("needs MySQL (TEST_DATABASE_URL): SQLite lets only one connection write")
+    clients = [login_as("operator")] + [app.test_client() for _ in range(7)]
+    with clients[0].session_transaction() as signed_in:
+        user = dict(signed_in)
+    for c in clients[1:]:
+        with c.session_transaction() as s:
+            s.update(user)
+    ref, together, answers = make(clients[0]), threading.Barrier(8), []
+
+    def save(c, second):
+        together.wait()
+        answers.append(c.post("/api/milestones", json={
+            "shipment_ref": ref, "status": "DISPATCHED", "depot": "DEP-A",
+            "event_time": f"2026-11-28T09:00:0{second}"}).status_code)
+
+    threads = [threading.Thread(target=save, args=(c, i // 2)) for i, c in enumerate(clients)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert sorted(answers) == [200] * 7 + [201]
+    assert Milestone.query.filter_by(status="DISPATCHED").count() == 1
+
+
+def test_tc64_parked_updates_for_one_shipment_are_replayed_in_order(client, monkeypatch):
+    ref, start, minutes = make(client), utcnow(), [0]
+    monkeypatch.setattr(services, "utcnow", lambda: start + timedelta(minutes=minutes[0]))
+
+    def park(status, depot):
+        assert client.post("/api/milestones", json={"shipment_ref": ref, "status": status, "depot": depot}).status_code == 202
+
+    def worker_at(minute):
+        minutes[0] = minute
+        services.run_retry_worker()
+
+    services.set_outage(True)
+    park("DISPATCHED", "DEP-A")
+    for minute in (0, 1, 3):          # three tries fail, so the next one is at minute 7
+        worker_at(minute)
+    park("IN_TRANSIT", "DEP-B")
+    services.set_outage(False)
+    worker_at(4)                      # the second update could go now, but it must wait for the first
+    assert {i.state for i in RetryItem.query} == {"PENDING"}
+    worker_at(7)
+    history = client.get(f"/api/shipments/{ref}").get_json()["history"]
+    assert [h["status"] for h in history] == ["IN_TRANSIT", "DISPATCHED", "CREATED"]
+    assert {i.state for i in RetryItem.query} == {"DONE"}

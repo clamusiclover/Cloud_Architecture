@@ -80,7 +80,9 @@ Write two or three sentences after the lab session: what passed, what failed and
 
 ## Local tests (not lab evidence)
 
-Run with `pytest` on 23 December 2026 with a fake queue: **55 of 55 passed** (TC01 to TC52; TC26 runs 4 times) on SQLite. TC01 to TC50 also passed on a local MySQL 8.0.23 server set to UTC. TC01 to TC23 also passed on MySQL 8.4.3 on 20 December. This does not replace the lab tests on RDS.
+Run with `pytest` on 23 December 2026 with a fake queue: **107 of 107 passed** on a local MySQL 8.0.23 server, and 106 of 107 on SQLite, which skips TC61. The numbers go from TC01 to TC70, and some tests run several times with different values. TC01 to TC23 also passed on MySQL 8.4.3 on 20 December. This does not replace the lab tests on RDS.
+
+To run them on MySQL, set `TEST_DATABASE_URL` to an **empty test database**. The tests delete every table in it.
 
 | Tests | What they cover |
 | --- | --- |
@@ -103,7 +105,17 @@ Run with `pytest` on 23 December 2026 with a fake queue: **55 of 55 passed** (TC
 | TC50 | Templates pass the queues and bucket to the app; Auto Scaling keeps the servers during an outage |
 | TC51 | The simulator's largest batch has exactly 1,500 valid rows, and all are accepted |
 | TC52 | The simulator's paced burst reports saved updates, and fails when one is missing |
+| TC53 | New users and role changes are in the audit log |
+| TC54 to TC56, TC60 | Values the database cannot store, broken JSON and bad milestone values are refused with a clear message |
+| TC57, TC58 | Each number on the pages matches the list behind it; the API has the same search and filters |
+| TC59 | The database indexes match Table 12 in A2 |
+| TC61 | Many people sending the same step at once: it is stored once (MySQL only) |
+| TC62, TC63 | A good row behind a bad one is still saved; the Lambda and the direct import reject the same rows |
+| TC64 | Updates in the backup list are saved in order for each shipment |
+| TC65 to TC68 | Migration: every history row is compared, missing values are found, and the run is in the audit log |
+| TC69 | An update from the dead-letter queue can be sent again after the cause is fixed |
+| TC70 | The templates follow A2: TLS to the database, encrypted disks and the alarms in Table 20 |
 
-The loads of L23 and L24 were also tried on a laptop with MySQL 8.0.23, the real Lambda and worker code, and stand-ins for S3 and SQS. All 1,500 rows were saved in 30 seconds. A one-minute burst sent 501 updates a minute, and all 500 were saved within 3 seconds of the last request. The full 15 minutes were not run, and AWS will give different times.
+The loads of L23 and L24 were also tried on a laptop with MySQL 8.0.23, the real Lambda and worker code, and stand-ins for S3 and SQS. All 1,500 rows were saved in 30 seconds. A one-minute burst sent 501 updates a minute, and all 500 were saved within 3 seconds of the last request. The full 15 minutes were not run, and AWS will give different times. After the last code changes the one-minute burst was run again: 501 updates a minute, 500 of 500 saved 3 seconds after the last request.
 
 On a local MySQL server, stopping the database for real gave the same result as TC42: three updates were accepted while it was stopped and saved after it came back. 80 of 80 shipments created by up to 6 people at once were saved.

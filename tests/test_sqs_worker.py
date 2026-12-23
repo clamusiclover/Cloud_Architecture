@@ -17,13 +17,13 @@ class FakeSQS:
     """Just enough of the boto3 SQS client for the worker."""
 
     def __init__(self, bodies=()):
-        self.messages, self.deleted, self.visibility, self.sent = [], [], {}, []
+        self.messages, self.deleted, self.visibility, self.sent, self.dead = [], [], {}, [], []
         for b in bodies:
             self._add(json.dumps(b), b.get("shipment_ref"))
 
     def _add(self, body, group):
         self.messages.append({"Body": body, "ReceiptHandle": f"rh-{len(self.messages)}",
-                              "Attributes": {"MessageGroupId": group, "ApproximateReceiveCount": "1"}})
+                              "Attributes": {"MessageGroupId": group, "ApproximateReceiveCount": "0"}})
 
     def send_message(self, QueueUrl, MessageBody, MessageGroupId, MessageDeduplicationId):
         self.sent.append({"group": MessageGroupId, "dedup": MessageDeduplicationId})
@@ -31,8 +31,18 @@ class FakeSQS:
         return {"MessageId": f"m-{len(self.sent)}"}
 
     def receive_message(self, **kw):
+        """Like SQS: every message handed out counts as one receive, and after 5 it goes to the DLQ."""
         live = [m for m in self.messages if m["ReceiptHandle"] not in self.deleted]
-        return {"Messages": live[: kw.get("MaxNumberOfMessages", 10)]}
+        given = []
+        for m in live[: kw.get("MaxNumberOfMessages", 10)]:
+            received = int(m["Attributes"]["ApproximateReceiveCount"]) + 1
+            if received > 5:
+                self.messages.remove(m)
+                self.dead.append(json.loads(m["Body"]))
+            else:
+                m["Attributes"]["ApproximateReceiveCount"] = str(received)
+                given.append(m)
+        return {"Messages": given}
 
     def delete_message(self, QueueUrl, ReceiptHandle):
         self.deleted.append(ReceiptHandle)
@@ -87,15 +97,14 @@ def test_tc14_database_outage_keeps_messages_until_recovery(app):
     assert Shipment.query.count() == 1
 
 
-def test_tc15_lambda_validator_then_worker_matches_web_import(app):
-    """Run the real Lambda code from cfn/3-events.yaml on the sample CSV, then the worker on its messages."""
+def run_lambda(csv_bytes, name):
+    """Run the real Lambda code from cfn/3-events.yaml on a file. Returns (row messages, report notes, reports)."""
     decode = pytest.importorskip("cfnlint.decode").decode
     tpl, _ = decode("cfn/3-events.yaml")
     code = tpl["Resources"]["ValidatorFunction"]["Properties"]["Code"]["ZipFile"]
     assert len(code) <= 4096                                      # CloudFormation inline-code limit
 
     sent, notes, reports = [], [], {}
-    csv_bytes = open("sample_data/depot_A_batch.csv", "rb").read()
     s3 = types.SimpleNamespace(
         get_object=lambda **kw: {"Body": types.SimpleNamespace(read=lambda: csv_bytes)},
         put_object=lambda **kw: reports.__setitem__(kw["Key"], json.loads(kw["Body"])),
@@ -109,7 +118,7 @@ def test_tc15_lambda_validator_then_worker_matches_web_import(app):
         ns = {}
         exec(compile(code, "index.py", "exec"), ns)
         ns["handler"]({"Records": [{"eventTime": "2026-11-28T10:00:00.123Z", "s3": {
-            "bucket": {"name": "b"}, "object": {"key": "raw/depot_A_batch.csv", "sequencer": "0A1B"}}}]}, None)
+            "bucket": {"name": "b"}, "object": {"key": f"raw/{name}", "sequencer": "0A1B"}}}]}, None)
     finally:
         sys.modules.pop("boto3")
         if old_boto3 is not None:
@@ -118,7 +127,11 @@ def test_tc15_lambda_validator_then_worker_matches_web_import(app):
             os.environ.pop("QUEUE_URL")
         else:
             os.environ["QUEUE_URL"] = old_env
+    return [json.loads(e["MessageBody"]) for e in sent], notes, reports
 
+
+def test_tc15_lambda_validator_then_worker_matches_web_import(app):
+    rows, notes, reports = run_lambda(open("sample_data/depot_A_batch.csv", "rb").read(), "depot_A_batch.csv")
     report = reports["rejected/depot_A_batch.csv.report.json"]
     assert (report["queued"], report["rejected"], report["depot"]) == (22, 6, "DEP-A")
     assert notes[0]["MessageDeduplicationId"] == "0A1B"           # the report follows the rows on the same queue
@@ -128,22 +141,58 @@ def test_tc15_lambda_validator_then_worker_matches_web_import(app):
         "Body": types.SimpleNamespace(read=lambda: json.dumps(reports[Key]))})
     assert poll(FakeSQS([json.loads(notes[0]["MessageBody"])]))["recorded"] == 1
 
-    sqs = FakeSQS([json.loads(e["MessageBody"]) for e in sent])
-    totals = {"recorded": 0, "failed": 0}
-    for _ in range(3):
-        stats = poll(sqs)
-        totals["recorded"] += stats["recorded"]
-        totals["failed"] += stats["failed"]
-        sqs.messages = [m for m in sqs.messages if m["ReceiptHandle"] not in sqs.deleted]
+    sqs = FakeSQS(rows)
+    recorded = sum(poll(sqs)["recorded"] for _ in range(9))
     # Same outcome as the web Import page (TC05): 21 rows applied, 7 rejected in total
-    # (6 by the Lambda, 1 invalid transition left on the queue for the DLQ).
-    assert totals["recorded"] == 21
-    assert len(sqs.messages) == 1 and "DELIVERED" in sqs.messages[0]["Body"]
+    # (6 by the Lambda, 1 invalid transition that ends in the DLQ).
+    assert recorded == 21
+    assert [m["status"] for m in sqs.dead] == ["DELIVERED"]
     assert Shipment.query.count() == 12
-    sqs.messages[0]["Attributes"]["ApproximateReceiveCount"] = "5"  # the last try before the DLQ
-    poll(sqs)
     batch = ImportBatch.query.one()
     assert (batch.total_rows, batch.accepted, batch.rejected, len(batch.rejected_rows)) == (28, 21, 7, 7)
+
+
+def test_tc62_good_row_behind_a_bad_one_is_still_saved(app):
+    """SQS counts a held message as received too, so it must get its try before the limit of 5."""
+    app.config["IMPORT_BUCKET"] = "b"
+    app.extensions["s3_client"] = types.SimpleNamespace(get_object=lambda Bucket, Key: {
+        "Body": types.SimpleNamespace(read=lambda: json.dumps(
+            {"total": 3, "queued": 3, "rejected": 0, "rejected_rows": [], "depot": "DEP-A"}))})
+    sqs = FakeSQS([{"report": "processed/x", "batch": "test.csv", "uploaded_at": "2026-11-28T10:00:00Z"},
+                   msg("CREATED", "2026-11-28T08:00:00", row_number=2),
+                   msg("DELIVERED", "2026-11-28T08:10:00", row_number=3),      # not allowed from CREATED
+                   msg("DISPATCHED", "2026-11-28T08:30:00", row_number=4)])
+    for _ in range(7):
+        poll(sqs)
+    assert Shipment.query.one().current_status == "DISPATCHED"
+    assert [m["status"] for m in sqs.dead] == ["DELIVERED"]
+    batch = ImportBatch.query.one()
+    assert (batch.accepted, batch.rejected, batch.rejected_rows[0].row_number) == (2, 1, 3)
+
+
+GOOD = dict(ROW, shipment_ref="SHP-000900", status="DISPATCHED", event_time="2026-11-28T09:00:00")
+
+
+@pytest.mark.parametrize("change", [
+    {"shipment_ref": "SHP-9"}, {"customer_name": " "}, {"customer_name": "x" * 121}, {"destination": "x" * 121},
+    {"origin_depot": ""}, {"origin_depot": "MARS"}, {"category": "Gold"}, {"weight_kg": "abc"}, {"weight_kg": "nan"},
+    {"weight_kg": "0.001"}, {"weight_kg": "30001"}, {"status": "LOST"}, {"event_time": "28/11/2026"}], ids=str)
+def test_tc63_both_import_routes_reject_the_same_rows(app, change):
+    """The Lambda (normal route) and the app itself (when S3 cannot be reached) follow the same rules,
+    also for a shipment that already exists."""
+    services.create_shipment(ROW, ref="SHP-000900")
+    services.db.session.commit()
+
+    def as_csv(row):
+        return (",".join(services.CSV_COLUMNS) + "\n" + ",".join(row[c] for c in services.CSV_COLUMNS)).encode()
+
+    for row, accepted in ((dict(GOOD, **change), 0), (GOOD, 1)):
+        rows, _, reports = run_lambda(as_csv(row), "f.csv")
+        (report,) = reports.values()
+        assert (len(rows), report["rejected"]) == (accepted, 1 - accepted), report
+        batch = services.import_csv(as_csv(row), "f.csv", "DEP-A")
+        assert (batch.accepted, batch.rejected) == (accepted, 1 - accepted)
+    assert batch.rejected_rows == [] and Milestone.query.count() == 2
 
 
 # ---------------------------------------------------------------- flow 4: UI/API -> SQS -> worker
@@ -202,3 +251,19 @@ def test_tc18_flow4_outage_and_sqs_down(app, client, queued):
                                               "depot": "DEP-A", "event_time": "2026-11-28T10:00:00"})
     assert r.status_code == 201
     assert Shipment.query.filter_by(shipment_ref="SHP-000900").one().current_status == "IN_TRANSIT"
+
+
+def test_tc69_update_from_the_dead_letter_queue_can_be_sent_again(app):
+    """The steps in cfn/README.md: record the missing step, then move the message back to the queue."""
+    sqs = FakeSQS([msg("DISPATCHED", "2026-11-28T08:00:00"), msg("DELIVERED", "2026-11-28T12:00:00")])
+    for _ in range(7):
+        poll(sqs)
+    assert [m["status"] for m in sqs.dead] == ["DELIVERED"]
+    shipment = Shipment.query.one()
+    services.record_milestone(shipment, "ARRIVED", "DEP-B", event_time=services.parse_time("2026-11-28T11:00:00"))
+    services.db.session.commit()
+    for _ in range(2):                       # moving it back twice by mistake saves it once
+        assert sum(poll(FakeSQS(sqs.dead)).values()) == 1
+    history = [m.status for m in Milestone.query.order_by(Milestone.event_time)]
+    assert history == ["CREATED", "DISPATCHED", "ARRIVED", "DELIVERED"]
+    assert Shipment.query.one().current_status == "DELIVERED"
