@@ -6,9 +6,9 @@ by setting DATABASE_URL (see .env.example).
 import os
 from datetime import timedelta
 
-from flask import Flask
+from flask import Flask, g, jsonify, render_template, request
 
-from .models import db
+from .models import DB_DOWN, db
 
 
 def create_app(test_config=None):
@@ -30,15 +30,49 @@ def create_app(test_config=None):
         # Flow 4: when a queue URL is set (EC2 .env), UI/API milestones go to SQS and the
         # SQS worker writes them. Unset locally, so updates are written straight to the DB.
         SQS_QUEUE_URL=os.environ.get("SQS_QUEUE_URL") or None,
+        SQS_DLQ_URL=os.environ.get("SQS_DLQ_URL") or None,   # only to show its count on the Retry page
+        # Flows 1 to 3: when set, the Import page puts the file in this bucket for the Lambda validator.
+        IMPORT_BUCKET=os.environ.get("IMPORT_BUCKET") or None,
         MILESTONES_VIA_SQS=os.environ.get("MILESTONES_VIA_SQS", "on").lower() not in ("off", "0", "false"),
     )
     if test_config:
         app.config.update(test_config)
+    if app.config["SQLALCHEMY_DATABASE_URI"].startswith("mysql"):
+        # Give up quickly when RDS is down, so the page can answer and the update can be queued.
+        app.config["SQLALCHEMY_ENGINE_OPTIONS"] = {
+            "pool_pre_ping": True, "connect_args": {"connect_timeout": 5, "read_timeout": 30, "write_timeout": 30}}
 
     os.makedirs(app.instance_path, exist_ok=True)
     db.init_app(app)
 
-    from . import api, auth, cli, views
+    from . import api, auth, cli, services, views
+
+    def create_tables():
+        """The app must also start during a database outage, to accept updates into the queue."""
+        try:
+            db.create_all()
+            app.extensions["tables_ready"] = True
+        except DB_DOWN as exc:
+            db.session.rollback()
+            app.logger.warning("tables not checked, will try again: %s", exc.orig)
+        return app.extensions.get("tables_ready", False)
+
+    @app.before_request
+    def tables_ready():
+        g.db_down = False
+        if not app.extensions.get("tables_ready") and request.endpoint not in ("api.health", "static"):
+            g.db_down = not create_tables()
+
+    def database_down(exc):
+        app.logger.error("database unavailable: %s", getattr(exc, "orig", exc))
+        db.session.rollback()
+        g.db_down = True
+        if auth.is_api():
+            return jsonify(error="the database is not available, nothing was saved, try again later"), 503
+        return render_template("unavailable.html", saved=False), 503
+
+    for error in (*DB_DOWN, services.DatabaseDown):
+        app.register_error_handler(error, database_down)
 
     app.register_blueprint(auth.bp)
     app.register_blueprint(views.bp)
@@ -46,6 +80,6 @@ def create_app(test_config=None):
     cli.register(app)
 
     with app.app_context():
-        db.create_all()
+        create_tables()
 
     return app

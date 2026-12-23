@@ -126,6 +126,7 @@ Resources:
                 DATABASE_URL=mysql+pymysql://$DB_USER:$DB_PASS@${DbHost}:3306/logistics
                 SECRET_KEY=$SESSION_KEY
                 SQS_QUEUE_URL=${QueueUrl}
+                SQS_DLQ_URL=${DlqUrl}
                 IMPORT_BUCKET=${Bucket}
                 AWS_DEFAULT_REGION=${AWS::Region}
                 ENV
@@ -189,6 +190,7 @@ Resources:
                   -c file:/opt/aws/amazon-cloudwatch-agent/etc/config.json
               - Bucket: !ImportValue { "Fn::Sub": "${ProjectName}-ImportsBucket" }
                 QueueUrl: !ImportValue { "Fn::Sub": "${ProjectName}-StatusQueueUrl" }
+                DlqUrl: !ImportValue { "Fn::Sub": "${ProjectName}-DlqUrl" }
                 DbHost: !ImportValue { "Fn::Sub": "${ProjectName}-DbEndpoint" }
                 DbSecretArn: !ImportValue { "Fn::Sub": "${ProjectName}-DbSecretArn" }
                 AppLoginSecretArn: !ImportValue { "Fn::Sub": "${ProjectName}-AppLoginSecretArn" }
@@ -313,7 +315,10 @@ Resources:
         - !ImportValue { "Fn::Sub": "${ProjectName}-PublicSubnet1Id" }
         - !ImportValue { "Fn::Sub": "${ProjectName}-PublicSubnet2Id" }
       TargetGroupARNs: [!Ref TargetGroup]
-      HealthCheckType: ELB
+      # EC2, not ELB: /health answers 503 when the database is down. With ELB checks, Auto Scaling would
+      # then replace every server, just when they must keep accepting updates into the queue (R15).
+      # The ALB still stops using a single server that fails /health.
+      HealthCheckType: EC2
       HealthCheckGracePeriod: 300    # first boot installs packages
       MetricsCollection:
         - Granularity: 1Minute

@@ -7,7 +7,7 @@ import types
 import pytest
 
 from app import services, sqs_worker
-from app.models import Milestone, Shipment
+from app.models import ImportBatch, Milestone, Shipment
 
 ROW = {"shipment_ref": "SHP-000900", "customer_name": "Test Customer", "origin_depot": "DEP-A",
        "destination": "Ipoh Distribution", "category": "Parcel", "weight_kg": "12.5", "batch": "test.csv"}
@@ -94,20 +94,22 @@ def test_tc15_lambda_validator_then_worker_matches_web_import(app):
     code = tpl["Resources"]["ValidatorFunction"]["Properties"]["Code"]["ZipFile"]
     assert len(code) <= 4096                                      # CloudFormation inline-code limit
 
-    sent, reports = [], {}
+    sent, notes, reports = [], [], {}
     csv_bytes = open("sample_data/depot_A_batch.csv", "rb").read()
     s3 = types.SimpleNamespace(
         get_object=lambda **kw: {"Body": types.SimpleNamespace(read=lambda: csv_bytes)},
         put_object=lambda **kw: reports.__setitem__(kw["Key"], json.loads(kw["Body"])),
         copy_object=lambda **kw: None, delete_object=lambda **kw: None)
-    sqs_out = types.SimpleNamespace(send_message_batch=lambda **kw: sent.extend(kw["Entries"]) or {})
+    sqs_out = types.SimpleNamespace(send_message_batch=lambda **kw: sent.extend(kw["Entries"]) or {},
+                                    send_message=lambda **kw: notes.append(kw))
     fake_boto3 = types.SimpleNamespace(client=lambda name: s3 if name == "s3" else sqs_out)
     old_boto3, old_env = sys.modules.get("boto3"), os.environ.get("QUEUE_URL")
     sys.modules["boto3"], os.environ["QUEUE_URL"] = fake_boto3, "https://example/q.fifo"
     try:
         ns = {}
         exec(compile(code, "index.py", "exec"), ns)
-        ns["handler"]({"Records": [{"s3": {"bucket": {"name": "b"}, "object": {"key": "raw/depot_A_batch.csv"}}}]}, None)
+        ns["handler"]({"Records": [{"eventTime": "2026-11-28T10:00:00.123Z", "s3": {
+            "bucket": {"name": "b"}, "object": {"key": "raw/depot_A_batch.csv", "sequencer": "0A1B"}}}]}, None)
     finally:
         sys.modules.pop("boto3")
         if old_boto3 is not None:
@@ -118,7 +120,13 @@ def test_tc15_lambda_validator_then_worker_matches_web_import(app):
             os.environ["QUEUE_URL"] = old_env
 
     report = reports["rejected/depot_A_batch.csv.report.json"]
-    assert (report["queued"], report["rejected"]) == (22, 6)
+    assert (report["queued"], report["rejected"], report["depot"]) == (22, 6, "DEP-A")
+    assert notes[0]["MessageDeduplicationId"] == "0A1B"           # the report follows the rows on the same queue
+
+    app.config["IMPORT_BUCKET"] = "b"
+    app.extensions["s3_client"] = types.SimpleNamespace(get_object=lambda Bucket, Key: {
+        "Body": types.SimpleNamespace(read=lambda: json.dumps(reports[Key]))})
+    assert poll(FakeSQS([json.loads(notes[0]["MessageBody"])]))["recorded"] == 1
 
     sqs = FakeSQS([json.loads(e["MessageBody"]) for e in sent])
     totals = {"recorded": 0, "failed": 0}
@@ -132,6 +140,10 @@ def test_tc15_lambda_validator_then_worker_matches_web_import(app):
     assert totals["recorded"] == 21
     assert len(sqs.messages) == 1 and "DELIVERED" in sqs.messages[0]["Body"]
     assert Shipment.query.count() == 12
+    sqs.messages[0]["Attributes"]["ApproximateReceiveCount"] = "5"  # the last try before the DLQ
+    poll(sqs)
+    batch = ImportBatch.query.one()
+    assert (batch.total_rows, batch.accepted, batch.rejected, len(batch.rejected_rows)) == (28, 21, 7, 7)
 
 
 # ---------------------------------------------------------------- flow 4: UI/API -> SQS -> worker

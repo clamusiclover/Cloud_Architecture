@@ -75,6 +75,10 @@ cfn-lint cfn/*.yaml
   ```
 - The Lambda applies the rules that don't need the database (columns, ref format, status, time, depot, category, weight, duplicates within the file). Transition rules and "already recorded" are checked by the queue consumer.
 
+- **Batch report (R7).** After the rows, the Lambda writes a report for every file, `rejected/<file>.report.json` if a row was rejected and `processed/<file>.report.json` if not. It then sends `{"report": "<key>", "batch": "<file>", "uploaded_at": "<time>"}` to the queue. The worker saves the report in `import_batches` and `rejected_rows` for the Import page, because the Lambda cannot reach the database.
+- **Inline code limit.** The Lambda code is just under the 4,096 characters that TC15 allows. Longer code would have to move to a zip file in S3.
+- **Auto Scaling uses EC2 health checks, not ELB.** `/health` answers 503 when the database is down. With ELB checks, every server would be replaced during a database outage, just when they must keep accepting updates into the queue (R15). When all targets are unhealthy, the ALB still sends requests to them. A server that stops or is terminated is still replaced. One whose app hangs is only taken out of the load balancer, and the `unhealthy-hosts` alarm emails.
+
 ## SQS worker (flows 3, 4, 5 and 6)
 
 Two things put messages on the queue: the Lambda (one per valid CSV row) and the web UI / `POST /api/milestones` (operator milestones, flow 4). Every EC2 instance runs `flask --app run sqs-worker` as the systemd service `logitrack-sqs` ([app/sqs_worker.py](../app/sqs_worker.py)). It long-polls the queue and applies each message with the same rules as the web app (`source = sqs` in the history):
@@ -82,12 +86,13 @@ Two things put messages on the queue: the Lambda (one per valid CSV row) and the
 | Outcome | What the worker does | Demo |
 | --- | --- | --- |
 | Applied, or already applied (same idempotency key) | Deletes the message | Upload `depot_A_batch.csv` to `raw/`: 21 rows applied |
-| Permanent error (invalid transition, bad data) | Leaves it, retries after 5 s; SQS moves it to the DLQ after 5 receives → alarm → SNS email | Row 28 of the sample (DISPATCHED → DELIVERED) |
-| Temporary error (database down, failure injection ON) | Leaves it for the 60 s visibility timeout, nothing lost | Turn failure injection ON on the Retry page, upload, turn it OFF |
+| Permanent error (invalid transition, bad data) | Leaves it, retries after 5 s; SQS moves it to the DLQ after 5 receives → alarm → SNS email. A row from a depot file is also added to its batch report | Row 28 of the sample (DISPATCHED → DELIVERED) |
+| Database cannot be reached | Takes no messages and checks again every 10 s, so a long outage does not use up the 5 attempts | Stop RDS for a few minutes |
+| Temporary error (failure injection ON, database lost halfway) | Leaves it for the 60 s visibility timeout, nothing lost | Turn failure injection ON on the Retry page, upload, turn it OFF |
 
 Later messages for the same shipment wait behind a failed one, so the order is kept.
 
-**Flow 4 (operator updates).** On EC2 the `.env` has `SQS_QUEUE_URL`, so a milestone from the web form or the API is checked first (shipment exists, valid status and depot, allowed transition, not already recorded → 400 / 409 / 200 straight away), then sent to the queue and answered with **202**. The worker writes it within a second or two, with source `ui-sqs` or `api-sqs` in the history. If SQS can't be reached, the app writes directly instead (201) so nothing is lost. Demo: turn failure injection ON, record a milestone (202, it stays on the queue), turn it OFF, and it appears in the history without any manual retry. Set `MILESTONES_VIA_SQS=off` in `.env` to go back to direct writes.
+**Flow 4 (operator updates).** On EC2 the `.env` has `SQS_QUEUE_URL`, so a milestone from the web form or the API is checked first (shipment exists, valid status and depot, allowed transition, not already recorded → 400 / 409 / 200 straight away), then sent to the queue and answered with **202**. The worker writes it within a second or two, with source `ui-sqs` or `api-sqs` in the history. If SQS can't be reached, the app writes directly instead (201) so nothing is lost. If the database is down, the update is queued without the shipment check and also answered with 202. Demo: turn failure injection ON, record a milestone (202, it stays on the queue), turn it OFF, and it appears in the history without any manual retry. Set `MILESTONES_VIA_SQS=off` in `.env` to go back to direct writes.
 
 Recovery demo (stop the worker → queue builds → restart → drains with no duplicates), on **each** instance via SSH or Session Manager:
 

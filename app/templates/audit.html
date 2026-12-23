@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Audit log{% endblock %}
 {% macro values(data) -%}
-{% if data %}{% for k, v in data.items() %}<div><span class="muted">{{ k }}</span> {{ '—' if v is none else v }}</div>{% endfor %}{% else %}—{% endif %}
+{% if data %}{% for k, v in data.items() %}<div><span class="muted">{{ k }}</span> {{ '—' if v is none else (v|local if k == 'event_time' else v) }}</div>{% endfor %}{% else %}—{% endif %}
 {%- endmacro %}
 {% block content %}
 <div class="page-head"><div>
@@ -15,11 +15,11 @@
   <span class="count"><b>{{ total }}</b> entries{% if total > items|length %}, newest {{ items|length }} shown{% endif %}</span>
 </form>
 <table class="table">
-  <thead><tr><th>Time (UTC)</th><th>Who</th><th>Action</th><th>On</th><th>Before</th><th>After</th></tr></thead>
+  <thead><tr><th>Time (Malaysia)</th><th>Who</th><th>Action</th><th>On</th><th>Before</th><th>After</th></tr></thead>
   <tbody>
   {% for a in items %}
     <tr>
-      <td>{{ a.at.strftime('%d.%m.%Y') }}<div class="muted">{{ a.at.strftime('%H:%M:%S') }}</div></td>
+      <td>{{ a.at|local('%d.%m.%Y') }}<div class="muted">{{ a.at|local('%H:%M:%S') }}</div></td>
       <td class="strong">{{ a.who }}</td>
       <td>{{ a.action }}</td>
       <td style="white-space:nowrap"><a href="{{ url_for('views.audit_page', entity=a.entity) }}">{{ a.entity }}</a></td>

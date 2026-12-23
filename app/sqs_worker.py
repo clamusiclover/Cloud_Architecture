@@ -14,7 +14,11 @@ What happens to a message:
   dead-letter queue after 5 receives, which fires the DLQ alarm and SNS email
 * temporary error (database down, failure injection switched on) -> left on the
   queue and retried after the 60-second visibility timeout, so nothing is lost
-  while the database recovers
+  while the database recovers. While the database cannot be reached at all, the worker
+  does not take messages, so a long outage does not use up their 5 attempts
+
+After the rows of a depot file, the Lambda also sends where it put its report. The worker
+saves that report for the Import page.
 
 Messages for the same shipment share a FIFO message group, so they arrive in
 order. If one of them fails, the later ones from that group in the same batch are
@@ -24,10 +28,13 @@ import json
 import time
 from datetime import timedelta
 
+from sqlalchemy import text
+
 from . import services
-from .models import Milestone, Shipment, db
+from .models import DB_DOWN, Milestone, Shipment, db
 
 PERMANENT_RETRY_SECONDS = 5   # quick retries, so a poison message reaches the DLQ in under a minute
+MAX_RECEIVES = 5              # maxReceiveCount of the queue in cfn/3-events.yaml
 SOURCE = "sqs"
 
 
@@ -39,6 +46,8 @@ def apply_message(msg):
     """
     if not isinstance(msg, dict):
         raise services.ValidationError("message body is not a JSON object")
+    if msg.get("report"):
+        return services.save_batch_report(msg)
     ref = str(msg.get("shipment_ref") or "").strip().upper()
     if not services.REF_RE.match(ref):
         raise services.ValidationError(f"shipment_ref '{ref}' must look like SHP-000123")
@@ -95,13 +104,17 @@ def poll_once(sqs, queue_url, wait_seconds=20, max_messages=10, log=print):
                                           VisibilityTimeout=held_groups[group])
             stats["held"] += 1
             continue
+        body = None
         try:
-            result = apply_message(json.loads(m["Body"]))
+            body = json.loads(m["Body"])
+            result = apply_message(body)
             sqs.delete_message(QueueUrl=queue_url, ReceiptHandle=m["ReceiptHandle"])
             stats[result] += 1
         except (ValueError, KeyError, TypeError) as exc:
             db.session.rollback()
             log(f"sqs-worker: permanent error (receive {receives}/5, then DLQ): {exc} | {m['Body'][:200]}")
+            if int(receives) >= MAX_RECEIVES and isinstance(body, dict) and body.get("batch"):
+                services.reject_queued_row(body, exc)
             sqs.change_message_visibility(QueueUrl=queue_url, ReceiptHandle=m["ReceiptHandle"],
                                           VisibilityTimeout=PERMANENT_RETRY_SECONDS)
             if group:
@@ -116,6 +129,16 @@ def poll_once(sqs, queue_url, wait_seconds=20, max_messages=10, log=print):
     return stats
 
 
+def database_up():
+    try:
+        db.session.execute(text("SELECT 1"))
+        return True
+    except DB_DOWN:
+        return False
+    finally:
+        db.session.rollback()
+
+
 def run(queue_url, once=False, log=print):
     """Long-poll the queue forever (or one batch with once=True)."""
     import boto3  # only needed on AWS; local development and tests do not use SQS
@@ -123,6 +146,12 @@ def run(queue_url, once=False, log=print):
     sqs = boto3.client("sqs")
     log(f"sqs-worker: polling {queue_url}")
     while True:
+        if not database_up():
+            log("sqs-worker: database unavailable, updates stay in the queue, checking again in 10 s")
+            if once:
+                return
+            time.sleep(10)
+            continue
         try:
             stats = poll_once(sqs, queue_url, log=log)
             if any(stats.values()):

@@ -1,0 +1,273 @@
+"""The pages under AWS conditions: S3 uploads, SQS counts, a real database outage, local time, repeats."""
+import io
+import json
+import re
+import types
+from datetime import datetime, timedelta
+
+import pytest
+from sqlalchemy import event
+from sqlalchemy.exc import OperationalError
+
+from app import auth, create_app, services, sqs_worker
+from app.models import AuditLog, ImportBatch, Milestone, RejectedRow, Shipment, db, utcnow
+from tests.test_app import SHIP, make
+from tests.test_sqs_worker import ROW, FakeSQS, msg, poll, queued  # noqa: F401 - queued is a fixture
+
+PASSWORD = "correct-horse-1"
+REF = "SHP-000900"
+SAMPLE = "sample_data/depot_A_batch.csv"
+
+
+class FakeS3(dict):
+    def put_object(self, Bucket, Key, Body, **kw):
+        self[Key] = Body
+
+    def get_object(self, Bucket, Key):
+        return {"Body": types.SimpleNamespace(read=lambda: self[Key])}
+
+
+@pytest.fixture()
+def s3(app):
+    app.config["IMPORT_BUCKET"] = "imports"
+    app.extensions["s3_client"] = FakeS3()
+    return app.extensions["s3_client"]
+
+
+@pytest.fixture()
+def outage(app):
+    """Every statement fails, as when RDS is stopped (not the simulated outage)."""
+    def fail(conn, cursor, statement, params, context, many):
+        raise OperationalError(statement, params, Exception("cannot connect"))
+    engine = db.engine
+    state = types.SimpleNamespace(
+        start=lambda: event.listen(engine, "before_cursor_execute", fail),
+        stop=lambda: event.remove(engine, "before_cursor_execute", fail))
+    yield state
+    if event.contains(engine, "before_cursor_execute", fail):
+        state.stop()
+
+
+def signed_in(app, role):
+    auth.save_user(f"{role}9", role, PASSWORD)
+    c = app.test_client()
+    assert c.post("/login", data={"username": f"{role}9", "password": PASSWORD}).status_code == 302
+    return c
+
+
+def history(ref=REF):
+    db.session.expire_all()
+    return [m.status for m in Shipment.query.filter_by(shipment_ref=ref).one().milestones]
+
+
+# ---------------------------------------------------------------- gap 1: Import page through S3
+def report(name, **extra):
+    body = {"total": 2, "queued": 1, "rejected": 1, "depot": "DEP-B",
+            "rejected_rows": [{"row": 3, "reason": "unknown status 'LOST'", "raw": "SHP-000901,LOST"}]}
+    return json.dumps(dict(body, **extra)).encode()
+
+
+def note(name, at="2026-11-28T10:00:00.123Z"):
+    return {"report": f"rejected/{name}.report.json", "batch": name, "uploaded_at": at}
+
+
+def upload(client, data=None, name="morning run.csv"):
+    data = data or open(SAMPLE, "rb").read()
+    return client.post("/import", data={"depot": "DEP-B", "file": (io.BytesIO(data), name)}, follow_redirects=True)
+
+
+def test_tc39_import_page_sends_the_file_to_s3_and_shows_the_report(client, s3):
+    page = upload(client).get_data(as_text=True)
+    (key,) = s3
+    assert re.fullmatch(r"raw/\d{8}T\d{6}-[0-9a-f]{4}_DEP-B_morning_run\.csv", key)   # matches the Lambda trigger
+    assert s3[key] == open(SAMPLE, "rb").read()
+    assert Shipment.query.count() == 0 and "Checking your file" in page               # nothing written directly
+    assert AuditLog.query.filter_by(action="upload").one().who == "admin-user"
+
+    name = key[len("raw/"):]
+    s3[f"rejected/{name}.report.json"] = report(name)
+    assert poll(FakeSQS([note(name)]))["recorded"] == 1
+    page = client.get("/import").get_data(as_text=True)
+    assert "Checking your file" not in page and name in page and "unknown status &#39;LOST&#39;" in page
+
+
+def test_tc40_report_is_saved_once_and_late_rejections_are_added(client, s3):
+    s3["rejected/test.csv.report.json"] = report("test.csv")
+    assert poll(FakeSQS([note("test.csv"), note("test.csv")])) == {
+        "recorded": 1, "duplicate": 1, "failed": 0, "retry": 0, "held": 0}
+    assert poll(FakeSQS([note("test.csv", "2026-11-28T10:30:00Z")]))["recorded"] == 1  # same name sent again later
+
+    sqs = FakeSQS([msg("DELIVERED", "2026-11-28T09:00:00", row_number=2)])     # breaks a rule only the worker can check
+    poll(sqs)
+    assert RejectedRow.query.count() == 2                                     # still being retried
+    sqs.messages[0]["Attributes"]["ApproximateReceiveCount"] = "5"
+    poll(sqs)
+    poll(sqs)
+    newest = ImportBatch.query.order_by(ImportBatch.uploaded_at.desc()).first()
+    assert (newest.accepted, newest.rejected) == (0, 2)
+    assert "cannot start at DELIVERED" in client.get("/import").get_data(as_text=True)
+
+
+def test_tc41_unusable_file_is_refused_and_s3_failure_falls_back(client, s3):
+    assert "Missing column(s)" in upload(client, b"a,b\n1,2\n").get_data(as_text=True)
+    assert "not UTF-8" in upload(client, b"\xff\xfe\x00").get_data(as_text=True)
+    assert not s3
+
+    def broken(**kw):
+        raise ConnectionError("S3 unreachable")
+    s3.put_object = broken
+    assert "21 accepted, 7 rejected" in upload(client).get_data(as_text=True)
+
+
+# ---------------------------------------------------------------- gap 2: a real database outage
+def test_tc42_updates_are_accepted_while_the_database_is_down(app, queued, outage):  # noqa: F811
+    c = signed_in(app, "operator")
+    outage.start()
+    r = c.post(f"/shipments/{REF}/milestones", data={"status": "DISPATCHED", "depot": "DEP-A"})
+    assert r.status_code == 202 and "Your update is safe" in r.get_data(as_text=True)
+    r = c.post("/api/milestones", json={"shipment_ref": REF, "status": "ARRIVED", "depot": "DEP-B"})
+    assert r.status_code == 202 and r.get_json() == {"result": "held"}
+    bad = [{"shipment_ref": REF, "status": "LOST", "depot": "DEP-A"}, {"shipment_ref": "X", "status": "ARRIVED", "depot": "DEP-A"}]
+    assert [c.post("/api/milestones", json=b).status_code for b in bad] == [400, 400]
+    assert len(queued.sent) == 2
+    outage.stop()
+
+    assert poll(queued)["recorded"] == 2
+    assert sorted(history()) == ["ARRIVED", "CREATED", "DISPATCHED"]
+    assert AuditLog.query.filter_by(action="milestone").first().who == "operator9"
+    assert "waiting" not in c.get(f"/shipments/{REF}").get_data(as_text=True)
+
+
+def test_tc43_outage_gives_a_clear_page_and_no_extra_rights(app, queued, outage):  # noqa: F811
+    operator, cs, stranger = signed_in(app, "operator"), signed_in(app, "cs"), app.test_client()
+    body = {"shipment_ref": REF, "status": "DISPATCHED", "depot": "DEP-A"}
+    outage.start()
+    for url in ("/", "/shipments", f"/shipments/{REF}", "/import"):
+        r = operator.get(url)
+        assert r.status_code == 503 and "The database is down" in r.get_data(as_text=True), url
+    r = operator.get(f"/api/shipments/{REF}")
+    assert r.status_code == 503 and "not available" in r.get_json()["error"]
+    assert operator.post("/api/shipments", json=SHIP).status_code == 503
+    assert cs.post("/api/milestones", json=body).status_code == 403
+    assert cs.post(f"/shipments/{REF}/milestones", data=body).status_code == 403
+    assert stranger.post("/api/milestones", json=body).status_code in (401, 503)
+    assert stranger.post("/login", data={"username": "a", "password": "b"}).status_code == 503
+    assert queued.sent == []
+
+    def broken(**kw):
+        raise ConnectionError("SQS unreachable")
+    queued.send_message = broken                                   # nothing can keep it: say so
+    assert operator.post("/api/milestones", json=body).status_code == 503
+
+
+def test_tc44_app_starts_and_worker_waits_during_an_outage(tmp_path, app, outage, monkeypatch):
+    down = {"on": True}
+    real = db.create_all
+
+    def create_all():
+        if down["on"]:
+            raise OperationalError("", {}, Exception("cannot connect"))
+        real()
+    monkeypatch.setattr(db, "create_all", create_all)
+    late = create_app({"TESTING": True, "SECRET_KEY": "t", "SQLALCHEMY_DATABASE_URI": f"sqlite:///{tmp_path/'late.db'}"})
+    assert late.test_client().get("/shipments").status_code in (302, 503)
+    down["on"] = False
+    assert late.test_client().get("/login").status_code == 200    # tables made once the database is back
+
+    assert sqs_worker.database_up()
+    outage.start()
+    assert not sqs_worker.database_up()                           # so it takes no messages and uses up no attempts
+
+
+# ---------------------------------------------------------------- gap 3: SQS counts on the Retry page
+def test_tc45_retry_page_shows_sqs_and_dead_letter_counts(app, client, queued):  # noqa: F811
+    app.config["SQS_DLQ_URL"] = "https://example/dlq.fifo"
+    numbers = {"https://example/q.fifo": ("4", "3"), "https://example/dlq.fifo": ("2", "0")}
+    queued.get_queue_attributes = lambda QueueUrl, AttributeNames: {
+        "Attributes": dict(zip(AttributeNames, numbers[QueueUrl]))}
+    assert services.queue_counts() == {"waiting": 7, "dead": 2}
+    page = client.get("/retry").get_data(as_text=True)
+    assert "Waiting in SQS" in page and '<span class="n">7</span>' in page and '<span class="n">2</span>' in page
+    assert "ui-sqs" in page and "it lands here as" not in page     # demo steps for AWS
+    assert "7<small>updates" in client.get("/").get_data(as_text=True)
+
+    del queued.get_queue_attributes                               # AWS does not answer: the page still opens
+    assert "count not available" in client.get("/retry").get_data(as_text=True)
+    app.config["SQS_QUEUE_URL"] = None
+    page = client.get("/retry").get_data(as_text=True)
+    assert "Waiting in SQS" not in page and "it lands here as" in page
+
+
+# ---------------------------------------------------------------- gap 4: two people, one number
+def test_tc46_a_taken_number_is_replaced_by_the_next_one(client, monkeypatch):
+    first = make(client)
+    real, calls = services.next_ref, []
+
+    def stale():                                                  # what the slower of two people sees first
+        calls.append(1)
+        return first if len(calls) < 3 else real()
+    monkeypatch.setattr(services, "next_ref", stale)
+    r = client.post("/api/shipments", json=SHIP)
+    assert r.status_code == 201 and r.get_json()["shipment_ref"] != first and len(calls) == 3
+    assert client.post("/shipments/new", data=SHIP).status_code == 302
+    assert Shipment.query.count() == 3 and AuditLog.query.filter_by(action="create").count() == 3
+
+
+# ---------------------------------------------------------------- gap 5: Malaysian time
+def test_tc47_pages_use_malaysian_time_and_store_utc(client):
+    ref = make(client)
+    typed = (utcnow() + timedelta(hours=8)).replace(second=0)      # the time on the operator's watch
+    client.post(f"/shipments/{ref}/milestones",
+                data={"status": "DISPATCHED", "depot": "DEP-A", "event_time": typed.strftime("%Y-%m-%dT%H:%M")})
+    client.post(f"/shipments/{ref}/milestones", data={"status": "IN_TRANSIT", "depot": "DEP-A"})   # blank = now
+    m = Milestone.query.filter_by(status="DISPATCHED").one()
+    assert m.event_time == typed - timedelta(hours=8)
+    assert history(ref)[0] == "IN_TRANSIT"                         # newest first, in the right order
+    page = client.get(f"/shipments/{ref}").get_data(as_text=True)
+    assert typed.strftime("%d %b %Y, %H:%M") in page and "Malaysian time, blank = now" in page
+    assert typed.strftime("%d %b %Y, %H:%M") in client.get("/audit").get_data(as_text=True)
+    assert "+08:00" in client.get("/shipments/export.csv").get_data(as_text=True)
+    api = client.get(f"/api/shipments/{ref}").get_json()["history"]                               # the API stays in UTC
+    assert m.event_time.isoformat() in [h["event_time"] for h in api]
+
+
+def test_tc48_dashboard_counts_by_malaysian_day(client):
+    s = services.create_shipment(ROW, ref=REF, event_time=datetime.combine(
+        (utcnow() + timedelta(hours=8)).date(), datetime.min.time()) - timedelta(hours=8))         # local midnight
+    db.session.commit()
+    today = (utcnow() + timedelta(hours=8)).strftime("%d %b")
+    assert f"{today}: 1 updates" in client.get("/").get_data(as_text=True) and s
+
+
+# ---------------------------------------------------------------- gap 6: Save pressed twice
+def test_tc49_a_repeated_save_is_a_duplicate_not_a_failure(client, queued):  # noqa: F811
+    page = client.post(f"/shipments/{REF}/milestones", data={"status": "DISPATCHED", "depot": "DEP-A"},
+                       follow_redirects=True).get_data(as_text=True)
+    assert "Dispatched, waiting" in page and "Save milestone" not in page      # nothing left to press
+    late = (utcnow() + timedelta(minutes=1)).replace(second=5).isoformat()
+    client.post("/api/milestones", json={"shipment_ref": REF, "status": "DISPATCHED", "depot": "DEP-A", "event_time": late})
+    assert len(queued.sent) == 2
+    stats = poll(queued)
+    assert (stats["recorded"], stats["duplicate"], stats["failed"]) == (1, 1, 0)
+    assert history() == ["DISPATCHED", "CREATED"]
+    page = client.get(f"/shipments/{REF}").get_data(as_text=True)
+    assert "Dispatched, waiting" not in page and "Save milestone" in page
+
+    again = {"shipment_ref": REF, "status": "DISPATCHED", "depot": "DEP-A"}
+    assert client.post("/api/milestones", json=again).status_code == 200
+    assert client.post("/api/milestones", json=dict(again, depot="DEP-B", event_time=late[:-1] + "9")).status_code == 409      # not a repeat
+    assert len(queued.sent) == 2
+
+
+# ---------------------------------------------------------------- templates
+def test_tc50_templates_give_the_app_its_queue_and_bucket():
+    decode = pytest.importorskip("cfnlint.decode").decode
+    compute = open("cfn/4-compute.yaml").read()
+    for line in ("SQS_QUEUE_URL=${QueueUrl}", "SQS_DLQ_URL=${DlqUrl}", "IMPORT_BUCKET=${Bucket}"):
+        assert line in compute
+    assert "DeadLetterQueueUrl" in decode("cfn/3-events.yaml")[0]["Outputs"]
+    # a database outage must not make Auto Scaling replace the servers that accept updates
+    group = decode("cfn/4-compute.yaml")[0]["Resources"]["AutoScalingGroup"]["Properties"]
+    assert group["HealthCheckType"] == "EC2"
+    assert decode("cfn/3-events.yaml")[0]["Resources"]["StatusQueue"]["Properties"]["RedrivePolicy"][
+        "maxReceiveCount"] == sqs_worker.MAX_RECEIVES

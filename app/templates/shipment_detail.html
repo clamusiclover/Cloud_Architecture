@@ -30,21 +30,21 @@
         <div><div class="k">Origin depot</div><div class="v">{{ s.origin_depot }}</div></div>
         <div><div class="k">Destination</div><div class="v">{{ s.destination }}</div></div>
         <div><div class="k">Weight</div><div class="v">{{ '%.1f'|format(s.weight_kg) }} kg</div></div>
-        <div><div class="k">Created</div><div class="v">{{ s.created_at.strftime('%d.%m.%Y %H:%M') }}</div></div>
-        <div><div class="k">Last update</div><div class="v">{{ s.updated_at.strftime('%d.%m.%Y %H:%M') }}</div></div>
+        <div><div class="k">Created</div><div class="v">{{ s.created_at|local('%d.%m.%Y %H:%M') }}</div></div>
+        <div><div class="k">Last update</div><div class="v">{{ s.updated_at|local('%d.%m.%Y %H:%M') }}</div></div>
         <div><div class="k">Milestones</div><div class="v">{{ s.milestones|length }}</div></div>
       </div>
     </div>
 
     <div class="card">
-      <div class="card-head"><h2>Status history</h2><span class="hint">Newest first · every update is stored once (idempotency key)</span></div>
+      <div class="card-head"><h2>Status history</h2><span class="hint">Newest first · Malaysian time · every update is stored once</span></div>
       <ul class="timeline">
         {% for m in s.milestones %}
         <li>
           <span class="node" style="background: {{ STATUS_COLORS[m.status] }}"></span>
           <div><b>{{ STATUS_LABELS[m.status] }}</b> at {{ m.depot }}<span class="src">{{ m.source }}</span>
             {% if m.note %}<div class="note">{{ m.note }}</div>{% endif %}</div>
-          <span class="when">{{ m.event_time.strftime('%d %b %Y, %H:%M') }}</span>
+          <span class="when">{{ m.event_time|local }}</span>
         </li>
         {% endfor %}
       </ul>
@@ -52,7 +52,14 @@
   </div>
 
   <div class="grid" style="gap:18px">
-    {% if can_write %}
+    {% for w in waiting %}
+    <div class="card" role="status">
+      <div class="card-head"><h2>{{ STATUS_LABELS[w.status] }}, waiting</h2></div>
+      <p style="margin:0">Sent {{ w.sent_at|local('%H:%M') }} for {{ w.depot }}. {% if w.late %}This takes longer than usual. It may have been rejected, so ask IT to check the queue before you send it again.{% else %}It is safe in the queue, and this page updates by itself once it is saved.{% endif %}</p>
+    </div>
+    {% endfor %}
+
+    {% if can_write and not waiting|rejectattr('late')|list %}
     <div class="card" id="record">
       <div class="card-head"><h2>Record milestone</h2></div>
       {% if s.next_statuses %}
@@ -65,7 +72,7 @@
           <select class="input" id="depot" name="depot">
             {% for d in DEPOTS %}<option {{ 'selected' if d == s.origin_depot }}>{{ d }}</option>{% endfor %}
           </select></div>
-        <div class="field"><label for="event_time">Event time <span class="help">(blank = now)</span></label>
+        <div class="field"><label for="event_time">Event time <span class="help">(Malaysian time, blank = now)</span></label>
           <input class="input" id="event_time" name="event_time" type="datetime-local" step="1"></div>
         <div class="field"><label for="note">Note</label>
           <textarea class="input" id="note" name="note" maxlength="255" placeholder="e.g. Loaded on truck TRK-07"></textarea></div>
@@ -93,3 +100,4 @@
   </div>
 </section>
 {% endblock %}
+{% block scripts %}{% if waiting|rejectattr('late')|list %}<script>setTimeout(() => location.reload(), 5000);</script>{% endif %}{% endblock %}

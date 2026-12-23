@@ -41,8 +41,8 @@ Each running copy (your laptop, your codespace) has its **own** demo database, s
 | New / Edit `/shipments/new`, `/shipments/<ref>/edit` | Create a shipment (auto number, first milestone) and edit its details | **Create / Update** |
 | Detail `/shipments/<ref>` | Full status history, plus a form to record the next milestone (only valid transitions offered) | **Status transition + history** |
 | Delete | Allowed only while a shipment is still `CREATED`, so the audit trail is kept | **Delete** (restricted) |
-| Import `/import` | Upload a depot CSV. Rows are validated; bad rows are rejected with a reason | **CSV import + validation** |
-| Retry queue `/retry` | Failure injection switch, `retry_queue` table, worker replays with backoff, dead-letter after 5 attempts | **Controlled retry/recovery test** |
+| Import `/import` | Upload a depot CSV. Rows are validated; bad rows are rejected with a reason. On AWS the file goes through S3, Lambda and SQS, and the page shows the report when it is ready | **CSV import + validation** |
+| Retry queue `/retry` | Failure injection switch, on AWS the number of updates waiting in SQS and in the dead-letter queue, `retry_queue` table, worker replays with backoff, dead-letter after 5 attempts | **Controlled retry/recovery test** |
 | Sign in `/login` | One account per person, with the operator, cs or admin role (see **Sign-in and roles**) | **R19** |
 | Audit log `/audit` | Who created, changed or deleted what, with the values before and after. Admin only | **R8, R21** |
 | `/health` | Database check used by the ALB target group | HA demo |
@@ -65,8 +65,11 @@ Each running copy (your laptop, your codespace) has its **own** demo database, s
 **Business rules**
 
 - Status flow: `CREATED → DISPATCHED → IN_TRANSIT → ARRIVED → DELIVERED`. Shipments can also go `DISPATCHED → ARRIVED`, and `ARRIVED → DISPATCHED` when sent onward. Any other transition is rejected (HTTP 409).
-- Every update has an idempotency key (`shipment_ref:status:event_time`). Replays and duplicate rows are stored once.
+- Every update has an idempotency key (`shipment_ref:status:event_time`). Replays and duplicate rows are stored once. Sending the current status again for the same depot (Save clicked twice) counts as a duplicate, not an error.
+- Times are stored in UTC and shown in Malaysian time (UTC+8). The Event time field takes Malaysian time. The API and `event_time` in CSV files use UTC.
 - Locally, milestone updates are written straight to the database. On AWS (`SQS_QUEUE_URL` set), the UI and API check the update, send it to the SQS FIFO queue and return 202; the SQS worker writes it a moment later (flow 4). Set `MILESTONES_VIA_SQS=off` to turn this off.
+- If the database is down, a signed-in operator can still record milestones. They are queued without checking the shipment and answered with 202, and the worker applies the rules once the database is back. Other pages say that the database is down (503). Signing in needs the database.
+- On AWS (`IMPORT_BUCKET` set), an uploaded file goes to `raw/` in S3 instead of straight into the database. If S3 cannot be reached, it is imported directly.
 
 **JSON API** (sign in first; the session cookie is used for the calls after it)
 
@@ -88,7 +91,7 @@ python3 -m venv .venv && source .venv/bin/activate     # Windows: .venv\Scripts\
 pip install -r requirements.txt
 flask --app run seed                                  # demo users (shows their password) + 60 synthetic shipments
 flask --app run run --debug                           # http://127.0.0.1:5000
-pytest -v                                             # functional tests (TC01–TC38)
+pytest -v                                             # functional tests (TC01–TC52)
 ```
 
 Try it:
@@ -107,6 +110,8 @@ Generate more test data, or a dispatch-period burst:
 ```bash
 python scripts/depot_simulator.py csv --rows 40 --bad 7 --out depot_B_batch.csv --depot DEP-B --start-ref 700
 python scripts/depot_simulator.py burst --url http://127.0.0.1:5000 --count 250    # 500 requests, asks for the operator1 password
+python scripts/depot_simulator.py csv --total 1500 --bad 0 --start-ref 10000 --out big_batch.csv     # largest batch (L23)
+python scripts/depot_simulator.py burst --url http://127.0.0.1:5000 --rate 500 --minutes 1           # paced: 500 updates a minute (L24 runs 15 minutes)
 ```
 
 Run the retry worker from the command line (on EC2 it runs from cron every minute):
@@ -147,7 +152,7 @@ sample_data/    depot_A_batch.csv with deliberate bad rows, legacy/ (synthetic e
 sql/            schema.sql (MySQL 8.4 reference DDL)
 deploy/         user-data.sh for EC2 (manual build)
 cfn/            CloudFormation stacks 0-5, stretch stack 6 + deploy.sh / delete.sh (Learner Lab build)
-tests/          pytest functional tests TC01-TC38 (SQS flows use a fake queue)
+tests/          pytest functional tests TC01-TC52 (SQS flows use a fake queue)
 docs/           A1/, A2/ (final reports + figures), A3/ (lab notes, test evidence, cost log),
                 diagrams/ (team draw.io masters), screenshots/, TEAM_PLAN.md, fact_check_A1_A2.md
 .devcontainer/  GitHub Codespaces setup

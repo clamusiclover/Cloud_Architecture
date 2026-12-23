@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ 'Update accepted' if saved else 'Database unavailable' }} · LogiTrack</title>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+</head>
+<body class="login-page">
+  <main class="login-box">
+    <div class="card" role="status">
+      {% if saved %}
+      <h1>Your update is safe</h1>
+      <p class="sub">{{ STATUS_LABELS[status] }} for {{ ref }} is waiting in the queue. The database is down right now, and the update is checked and saved once it is back. You do not need to enter it again.</p>
+      <a class="btn btn-dark" href="{{ url_for('views.shipment_detail', ref=ref) }}">Back to {{ ref }}</a>
+      {% else %}
+      <h1>The database is down</h1>
+      <p class="sub">This page cannot be shown and nothing new was saved. Updates that were already accepted are safe in the queue. Try again in a few minutes.</p>
+      <a class="btn btn-dark" href="{{ url_for('views.dashboard') }}">Try again</a>
+      {% endif %}
+    </div>
+  </main>
+</body>
+</html>

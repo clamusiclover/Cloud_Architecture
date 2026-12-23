@@ -7,7 +7,7 @@
 | Evidence in the brief | Where it comes from |
 | --- | --- |
 | Live or recorded demonstration of the whole workflow | L01 to L07, recorded in the evidence session |
-| A2 to A3 mapping with justified deviations | A2 report, Table 27 |
+| A2 to A3 mapping with justified deviations | A2 report, Table 29 |
 | Screenshots, test cases, expected and actual results, conclusions | This file |
 | Database and object-storage evidence (create, read, update) | L01, L02, L04, L06, L13 |
 | Learner Lab compatibility, cost and resource log | [cost_log.md](cost_log.md) |
@@ -43,6 +43,27 @@ curl -b jar http://<alb-dns-name>/api/shipments/SHP-000500
 | L17 | R19 | Sign in and refresh the shipment list 20 times | Stays signed in, although the load balancer uses both servers | | | |
 | L18 | R8, R21 | As `operator1` record a milestone, as `admin1` edit the same shipment, then open its audit log | Each change shows the right person, the time and the values before and after | | | |
 | L19 | R9, R12 | During L09, keep the workers stopped for more than 3 minutes | The `queue-age` alarm emails when the oldest update has waited over 120 seconds, and again when it clears | | | |
+| L20 | R6, R15 | Sign in as `operator1`, open a shipment, stop the RDS instance, save the milestone, then start RDS again (this takes several minutes) | "Your update is safe" at once; the milestone appears after recovery without re-entering it; the EC2 instances are not replaced | | | |
+| L21 | R1, R2, R7 | Upload `sample_data/depot_A_batch.csv` on the Import page | "Checking your file", then a report with 28 rows; after row 28 reaches the dead-letter queue it shows 21 accepted and 7 rejected if the file is new | | | |
+| L22 | R6, R25 | Open the Retry page during L08 and after L07 | "Waiting in SQS" and "Dead-letter queue" match the SQS console | | | |
+| L23 | R1, R2 | Upload a 1,500-row file on the Import page (commands below) and note the time | Within 5 minutes: the report shows 1,500 accepted and 0 rejected, "Waiting in SQS" is back to 0, and a search finds SHP-010937 | | | |
+| L24 | R11, R12 | Send 500 milestone updates a minute for 15 minutes (commands below) | 7,500 of 7,500 updates accepted and saved, no error codes, and the simulator prints `PASS`; graphs of the queue and CPU saved | | | |
+
+**Largest batch (L23).** Run this on a laptop, then upload the file as `operator1`. The file has exactly 1,500 valid rows for 938 shipments, and SHP-010937 is the last one.
+
+```bash
+python scripts/depot_simulator.py csv --total 1500 --bad 0 --start-ref 10000 --out big_batch.csv
+```
+
+**Busy period (L24).** L10 is only a quick check. This is the full target from A1. Each update needs a new shipment first, so the simulator sends about 1,000 requests a minute, or 5,000 in 5 minutes. WAF blocks one address above 2,000, so raise its limit first. Put it back afterwards.
+
+```bash
+WAF_RATE_LIMIT=10000 ONLY=4 bash cfn/deploy.sh
+python scripts/depot_simulator.py burst --url http://<alb-dns-name> --rate 500 --minutes 15
+WAF_RATE_LIMIT=2000 ONLY=4 bash cfn/deploy.sh
+```
+
+When it has sent everything, the simulator waits up to 15 minutes until every accepted update is saved, then prints `PASS` or `FAIL`. Check that it reports about 500 updates a minute. If it is much lower, the connection was too slow, so run it from AWS CloudShell instead.
 
 **Migration demo (L13).** It stands in for AWS DMS and DataSync, which are design-only. It checks file checksums, cleanses and maps the old records, loads them in one transaction, compares the result with the source, and rolls back if any check fails. On one EC2 instance:
 
@@ -59,7 +80,7 @@ Write two or three sentences after the lab session: what passed, what failed and
 
 ## Local tests (not lab evidence)
 
-Run with `pytest` on 23 December 2026 with a fake queue: **41 of 41 passed** (TC01 to TC38; TC26 runs 4 times) on SQLite, and again on a local MySQL 8.0.23 server set to UTC. TC01 to TC23 also passed on MySQL 8.4.3 on 20 December. This does not replace the lab tests on RDS.
+Run with `pytest` on 23 December 2026 with a fake queue: **55 of 55 passed** (TC01 to TC52; TC26 runs 4 times) on SQLite. TC01 to TC50 also passed on a local MySQL 8.0.23 server set to UTC. TC01 to TC23 also passed on MySQL 8.4.3 on 20 December. This does not replace the lab tests on RDS.
 
 | Tests | What they cover |
 | --- | --- |
@@ -73,3 +94,16 @@ Run with `pytest` on 23 December 2026 with a fake queue: **41 of 41 passed** (TC
 | TC30, TC31 | Roles: what cs, operator and admin can do, and what their pages show |
 | TC32 to TC37 | Audit log: who, before and after, names kept through the queue and retries, append-only |
 | TC38 | Queue-age alarm and shared login key in the templates |
+| TC39 to TC41 | Import page: upload through S3, report shown and saved once, late rejections added, fallback without S3 |
+| TC42 to TC44 | Real database outage: updates accepted and applied later, clear message, no extra rights, app starts and worker waits |
+| TC45 | Retry page: SQS and dead-letter counts |
+| TC46 | Two people creating a shipment at the same moment |
+| TC47, TC48 | Malaysian time on the pages, UTC in the database and API |
+| TC49 | Save pressed twice is stored once and does not fail |
+| TC50 | Templates pass the queues and bucket to the app; Auto Scaling keeps the servers during an outage |
+| TC51 | The simulator's largest batch has exactly 1,500 valid rows, and all are accepted |
+| TC52 | The simulator's paced burst reports saved updates, and fails when one is missing |
+
+The loads of L23 and L24 were also tried on a laptop with MySQL 8.0.23, the real Lambda and worker code, and stand-ins for S3 and SQS. All 1,500 rows were saved in 30 seconds. A one-minute burst sent 501 updates a minute, and all 500 were saved within 3 seconds of the last request. The full 15 minutes were not run, and AWS will give different times.
+
+On a local MySQL server, stopping the database for real gave the same result as TC42: three updates were accepted while it was stopped and saved after it came back. 80 of 80 shipments created by up to 6 people at once were saved.

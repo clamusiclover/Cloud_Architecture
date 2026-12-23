@@ -2,10 +2,14 @@ from datetime import datetime, timezone
 
 from flask_sqlalchemy import SQLAlchemy
 from sqlalchemy import event
+from sqlalchemy.exc import InterfaceError, OperationalError
 
 db = SQLAlchemy()
 
 STATUSES = ["CREATED", "DISPATCHED", "IN_TRANSIT", "ARRIVED", "DELIVERED"]
+
+# What SQLAlchemy raises when the database cannot be reached
+DB_DOWN = (OperationalError, InterfaceError)
 
 ROLES = ["operator", "cs", "admin"]
 

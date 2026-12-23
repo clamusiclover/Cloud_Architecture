@@ -2,16 +2,22 @@
 import csv
 import io
 import json
+import random
 import re
+import secrets
+import time
 from datetime import datetime, timedelta
 from decimal import Decimal, InvalidOperation
 
 from flask import current_app, g, has_request_context
+from sqlalchemy.exc import IntegrityError
+from werkzeug.utils import secure_filename
 
-from .models import (STATUSES, TRANSITIONS, AppSetting, AuditLog, ImportBatch, Milestone, RejectedRow,
+from .models import (DB_DOWN, STATUSES, TRANSITIONS, AppSetting, AuditLog, ImportBatch, Milestone, RejectedRow,
                      RetryItem, Shipment, db, utcnow)
 
 REF_RE = re.compile(r"^SHP-\d{6}$")
+LOCAL_OFFSET = timedelta(hours=8)  # Malaysian time. Everything is stored in UTC and shown in local time.
 CSV_COLUMNS = ["shipment_ref", "customer_name", "origin_depot", "destination",
                "category", "weight_kg", "status", "event_time"]
 
@@ -22,6 +28,10 @@ class ValidationError(ValueError):
 
 class TransitionError(ValueError):
     pass
+
+
+class DatabaseDown(RuntimeError):
+    """The database cannot be reached and the update could not be queued either."""
 
 
 class SimulatedOutage(RuntimeError):
@@ -71,6 +81,11 @@ def parse_time(value):
     raise ValidationError(f"event_time '{value}' is not ISO format (YYYY-MM-DDTHH:MM:SS)")
 
 
+def parse_local_time(value):
+    """A time typed on a page (Malaysian time), as UTC."""
+    return parse_time(value) - LOCAL_OFFSET
+
+
 def idempotency_key(ref, status, event_time):
     return f"{ref}:{status}:{event_time.strftime('%Y%m%dT%H%M%S')}"
 
@@ -112,9 +127,9 @@ def validate_shipment_fields(data, partial=False):
 # ---------------------------------------------------------------- CRUD
 def create_shipment(data, event_time=None, source="ui", ref=None, who=None):
     clean = validate_shipment_fields(data)
-    ref = ref or next_ref()
-    if Shipment.query.filter_by(shipment_ref=ref).first():
+    if ref and Shipment.query.filter_by(shipment_ref=ref).first():
         raise ValidationError(f"{ref} already exists")
+    ref = ref or next_ref()
     event_time = event_time or utcnow()
     s = Shipment(shipment_ref=ref, current_status="CREATED", created_at=event_time, **clean)
     db.session.add(s)
@@ -125,6 +140,26 @@ def create_shipment(data, event_time=None, source="ui", ref=None, who=None):
     ))
     write_audit("create", ref, None, audit_fields(s), who)
     return s
+
+
+def add_shipment(data, source="ui"):
+    """Create a shipment with the next free number and save it.
+
+    Two people can be given the same number at the same moment. The unique index lets only one
+    of them save, so the other one tries again with the next number.
+    """
+    for attempt in range(20):
+        try:
+            shipment = create_shipment(data, source=source)
+            db.session.commit()
+            return shipment
+        except (IntegrityError, *DB_DOWN) as exc:
+            db.session.rollback()
+            code = exc.orig.args[0] if exc.orig and exc.orig.args else None
+            if not isinstance(exc, IntegrityError) and code not in (1205, 1213):  # lock wait, deadlock
+                raise
+            time.sleep(random.uniform(0, 0.02 * (attempt + 1)))
+    raise ValidationError("many shipments are being created right now, try again")
 
 
 def update_shipment(shipment, data):
@@ -146,6 +181,13 @@ def delete_shipment(shipment):
     db.session.delete(shipment)
 
 
+def is_repeat(shipment, status, depot):
+    """The same step sent again, e.g. Save clicked twice: nothing new, and not an error."""
+    if status != shipment.current_status or not shipment.milestones:
+        return False
+    return max(shipment.milestones, key=lambda m: m.id).depot == depot
+
+
 def record_milestone(shipment, status, depot, note=None, event_time=None, source="ui", who=None):
     """Apply a status change. Idempotent: the same (ref, status, time) is only stored once.
 
@@ -163,6 +205,8 @@ def record_milestone(shipment, status, depot, note=None, event_time=None, source
     existing = Milestone.query.filter_by(idempotency_key=key).first()
     if existing:
         return existing, False
+    if is_repeat(shipment, status, depot):
+        return shipment.milestones[0], False
     if status not in TRANSITIONS[shipment.current_status]:
         raise TransitionError(f"Cannot move {shipment.shipment_ref} from {shipment.current_status} to {status}")
     m = Milestone(shipment_id=shipment.id, status=status, depot=depot, note=(note or None),
@@ -181,12 +225,33 @@ def milestone_queue_url():
     return cfg.get("SQS_QUEUE_URL") if cfg.get("MILESTONES_VIA_SQS") else None
 
 
-def sqs_client():
-    client = current_app.extensions.get("sqs_client")
+def aws_client(name):
+    """boto3 client with short timeouts, so a page never hangs on AWS."""
+    client = current_app.extensions.get(f"{name}_client")
     if client is None:
         import boto3  # only needed on AWS
-        client = current_app.extensions["sqs_client"] = boto3.client("sqs")
+        from botocore.config import Config
+        client = current_app.extensions[f"{name}_client"] = boto3.client(
+            name, config=Config(connect_timeout=3, read_timeout=10, retries={"max_attempts": 2}))
     return client
+
+
+def queue_counts():
+    """Updates waiting in SQS and in the dead-letter queue. None when SQS is not used, and a count
+    is None when it cannot be read. AWS calls these numbers approximate."""
+    if not milestone_queue_url():
+        return None
+    counts = {}
+    for name, url in (("waiting", milestone_queue_url()), ("dead", current_app.config.get("SQS_DLQ_URL"))):
+        counts[name] = None
+        if url:
+            try:
+                attrs = aws_client("sqs").get_queue_attributes(QueueUrl=url, AttributeNames=[
+                    "ApproximateNumberOfMessages", "ApproximateNumberOfMessagesNotVisible"])["Attributes"]
+                counts[name] = sum(int(n) for n in attrs.values())
+            except Exception as exc:  # noqa: BLE001 - the page still works without the numbers
+                current_app.logger.warning("queue count failed: %s", exc)
+    return counts
 
 
 def send_milestone_to_queue(queue_url, shipment, status, depot, note, event_time, source):
@@ -198,16 +263,41 @@ def send_milestone_to_queue(queue_url, shipment, status, depot, note, event_time
     if depot not in current_app.config["DEPOTS"]:
         raise ValidationError(f"Unknown depot '{depot}'")
     key = idempotency_key(shipment.shipment_ref, status, event_time)
-    if Milestone.query.filter_by(idempotency_key=key).first():
+    if Milestone.query.filter_by(idempotency_key=key).first() or is_repeat(shipment, status, depot):
         return "duplicate"
     if status not in TRANSITIONS[shipment.current_status]:
         raise TransitionError(f"Cannot move {shipment.shipment_ref} from {shipment.current_status} to {status}")
-    body = {"shipment_ref": shipment.shipment_ref, "status": status, "depot": depot, "note": note or None,
+    enqueue_milestone(queue_url, shipment.shipment_ref, status, depot, note, event_time, source)
+    return "sent"
+
+
+def enqueue_milestone(queue_url, ref, status, depot, note, event_time, source):
+    key = idempotency_key(ref, status, event_time)
+    body = {"shipment_ref": ref, "status": status, "depot": depot, "note": note or None,
             "event_time": event_time.isoformat(timespec="seconds"), "idempotency_key": key, "source": source,
             "user": current_user_name()}  # the worker has no login, so the audit log needs the name
-    sqs_client().send_message(QueueUrl=queue_url, MessageBody=json.dumps(body),
-                              MessageGroupId=shipment.shipment_ref, MessageDeduplicationId=key)
-    return "sent"
+    aws_client("sqs").send_message(QueueUrl=queue_url, MessageBody=json.dumps(body),
+                              MessageGroupId=ref, MessageDeduplicationId=key)
+
+
+def queue_unchecked(ref, status, depot, note, event_time, source):
+    """The database is down: queue the update without looking the shipment up. The worker applies the
+    rules after recovery, and an update that breaks them ends in the dead-letter queue."""
+    queue_url = milestone_queue_url()
+    if not queue_url:
+        raise DatabaseDown("no queue is configured")
+    ref, status = (ref or "").strip().upper(), (status or "").strip().upper()
+    if not REF_RE.match(ref):
+        raise ValidationError(f"shipment_ref '{ref}' must look like SHP-000123")
+    if status not in STATUSES:
+        raise ValidationError(f"Unknown status '{status}'")
+    if depot not in current_app.config["DEPOTS"]:
+        raise ValidationError(f"Unknown depot '{depot}'")
+    try:
+        enqueue_milestone(queue_url, ref, status, depot, note, event_time, source)
+    except Exception as exc:  # noqa: BLE001 - nothing left that could keep the update
+        raise DatabaseDown(f"SQS send failed too: {exc}") from exc
+    return "held"
 
 
 def submit_milestone(ref, status, depot, note=None, event_time=None, source="ui"):
@@ -216,16 +306,28 @@ def submit_milestone(ref, status, depot, note=None, event_time=None, source="ui"
     With SQS configured (flow 4) the update is sent to the queue and applied by the
     SQS worker ("sent", HTTP 202). Without it, or if SQS cannot be reached, it is
     written directly, and parked in the retry queue if the database write fails.
+    If the database is down, the update is queued unchecked ("held", HTTP 202).
     """
+    event_time = event_time or utcnow()   # fixed here, so every attempt has the same idempotency key
+    if not g.db_down:
+        try:
+            return submit_checked(ref, status, depot, note, event_time, source)
+        except DB_DOWN as exc:
+            db.session.rollback()
+            g.db_down = True
+            current_app.logger.error("database unavailable, queueing the update: %s", exc.orig)
+    return queue_unchecked(ref, status, depot, note, event_time, source)
+
+
+def submit_checked(ref, status, depot, note, event_time, source):
     shipment = Shipment.query.filter_by(shipment_ref=ref).first()
     if not shipment:
         raise ValidationError(f"Shipment {ref} not found")
-    event_time = event_time or utcnow()
     queue_url = milestone_queue_url()
     if queue_url:
         try:
             return send_milestone_to_queue(queue_url, shipment, status, depot, note, event_time, source)
-        except (ValidationError, TransitionError):
+        except (ValidationError, TransitionError, *DB_DOWN):
             raise
         except Exception as exc:  # noqa: BLE001 - SQS unreachable: fall back to the direct write
             current_app.logger.warning("SQS send failed, writing directly: %s", exc)
@@ -280,11 +382,8 @@ def run_retry_worker(limit=50):
 
 
 # ---------------------------------------------------------------- CSV import
-def import_csv(file_bytes, filename, depot):
-    """Validate a depot batch row by row. Valid rows are applied, bad rows are stored with a reason."""
-    batch = ImportBatch(filename=filename, depot=depot)
-    db.session.add(batch)
-    db.session.flush()
+def read_csv(file_bytes):
+    """Rows of a depot file, or ValidationError when the file itself is not usable."""
     try:
         text = file_bytes.decode("utf-8-sig")
     except UnicodeDecodeError:
@@ -293,6 +392,61 @@ def import_csv(file_bytes, filename, depot):
     missing = [c for c in CSV_COLUMNS if c not in (reader.fieldnames or [])]
     if missing:
         raise ValidationError(f"Missing column(s): {', '.join(missing)}")
+    return reader
+
+
+def upload_batch(file_bytes, filename, depot):
+    """Flow 1: put the file in raw/, where the Lambda validator picks it up. Returns the stored name."""
+    read_csv(file_bytes)
+    if depot not in current_app.config["DEPOTS"]:
+        raise ValidationError(f"Unknown depot '{depot}'")
+    stem = secure_filename(filename.rsplit(".", 1)[0])[:40] or "batch"
+    # A new name for every upload, so files with the same name never overwrite each other
+    name = f"{utcnow():%Y%m%dT%H%M%S}-{secrets.token_hex(2)}_{depot}_{stem}.csv"
+    aws_client("s3").put_object(Bucket=current_app.config["IMPORT_BUCKET"], Key=f"raw/{name}",
+                                Body=file_bytes, ContentType="text/csv")
+    write_audit("upload", f"file:{name}", None, {"filename": filename, "depot": depot})
+    db.session.commit()
+    return name
+
+
+def save_batch_report(msg):
+    """Flow 3: the Lambda put its report in S3 and its key on the queue. Save it for the Import page (R7).
+    Returns "duplicate" if the same report was already saved."""
+    name, uploaded_at = str(msg["batch"])[:255], parse_time(str(msg["uploaded_at"])[:19])
+    if ImportBatch.query.filter_by(filename=name, uploaded_at=uploaded_at).first():
+        return "duplicate"
+    obj = aws_client("s3").get_object(Bucket=current_app.config["IMPORT_BUCKET"], Key=msg["report"])
+    report = json.loads(obj["Body"].read())
+    depot = report.get("depot") or next((d for d in current_app.config["DEPOTS"] if d in name), "unknown")
+    batch = ImportBatch(filename=name, depot=depot, uploaded_at=uploaded_at, total_rows=report["total"],
+                        accepted=report["queued"], rejected=report["rejected"])
+    batch.rejected_rows = [RejectedRow(row_number=r["row"], raw=r["raw"][:2000], reason=r["reason"][:255])
+                           for r in report["rejected_rows"]]
+    db.session.add(batch)
+    db.session.commit()
+    return "recorded"
+
+
+def reject_queued_row(msg, reason):
+    """A row passed the Lambda but breaks a rule that needs the database. Add it to its batch report."""
+    batch = (ImportBatch.query.filter_by(filename=str(msg.get("batch"))[:255])
+             .order_by(ImportBatch.uploaded_at.desc()).first())
+    row = msg.get("row_number")
+    if not batch or not row or RejectedRow.query.filter_by(batch_id=batch.id, row_number=row).first():
+        return
+    raw = ",".join(str(msg.get(c) or "") for c in CSV_COLUMNS)
+    db.session.add(RejectedRow(batch_id=batch.id, row_number=row, raw=raw[:2000], reason=str(reason)[:255]))
+    batch.accepted, batch.rejected = batch.accepted - 1, batch.rejected + 1
+    db.session.commit()
+
+
+def import_csv(file_bytes, filename, depot):
+    """Validate a depot batch row by row. Valid rows are applied, bad rows are stored with a reason."""
+    reader = read_csv(file_bytes)
+    batch = ImportBatch(filename=filename, depot=depot, total_rows=0, accepted=0, rejected=0)
+    db.session.add(batch)
+    db.session.flush()
 
     seen = set()
     for i, row in enumerate(reader, start=2):  # row 1 = header

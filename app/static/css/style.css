@@ -284,3 +284,4 @@ code, .mono { word-break: break-all; font-family: ui-monospace, "SFMono-Regular"
 .who { display: grid; font-size: 12.5px; font-weight: 600; line-height: 1.35; }
 .who span { color: var(--muted); font-weight: 500; font-size: 11.5px; }
 @media (max-width: 700px) { .topbar { flex-wrap: wrap; } .topbar .right { margin-left: 0; } }
+.btn:disabled { opacity: .55; cursor: default; }

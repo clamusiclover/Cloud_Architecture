@@ -10,16 +10,20 @@ role may do follows Table 15 of the A2 report:
 import os
 import secrets
 from functools import wraps
+from types import SimpleNamespace
 
 from flask import (Blueprint, flash, g, jsonify, redirect, render_template, request, session,
                    url_for)
 from werkzeug.security import check_password_hash, generate_password_hash
 
-from .models import ROLES, User, db
+from . import services
+from .models import DB_DOWN, ROLES, User, db
 
 bp = Blueprint("auth", __name__)
 
 PUBLIC = {"auth.login", "auth.api_login", "api.health", "static"}
+# Still work while the database is down: the update goes to the queue (A2 Section 8.3)
+QUEUE_ONLY = {"views.milestone_add", "api.add_milestone"}
 ROLE_LABELS = {"operator": "Operator", "cs": "Customer service", "admin": "Administrator"}
 DEMO_USERS = {"operator1": "operator", "cs1": "cs", "admin1": "admin"}
 MIN_PASSWORD = 8
@@ -38,7 +42,17 @@ def require_login():
     if request.endpoint in PUBLIC:
         return None                      # /health must answer even when the database is down
     uid = session.get("uid")
-    g.user = db.session.get(User, uid) if uid else None
+    try:
+        g.user = db.session.get(User, uid) if uid and not g.db_down else None
+    except DB_DOWN:
+        db.session.rollback()
+        g.db_down = True
+    if g.db_down:
+        if request.endpoint in QUEUE_ONLY and uid and session.get("role"):
+            # The user cannot be looked up, so use the name and role from the signed cookie.
+            g.user = SimpleNamespace(id=uid, username=session["name"], role=session["role"])
+            return None
+        raise services.DatabaseDown("sign-in could not be checked")
     if g.user:
         return None
     if is_api():
@@ -75,7 +89,7 @@ def sign_in(username, password):
     if not (user and ok):
         return None
     session.clear()
-    session["uid"] = user.id
+    session["uid"], session["name"], session["role"] = user.id, user.username, user.role
     session.permanent = True             # ends after PERMANENT_SESSION_LIFETIME
     return user
 

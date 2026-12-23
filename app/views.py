@@ -1,15 +1,15 @@
 import csv
 import io
 import math
-from datetime import timedelta
+from datetime import datetime, timedelta
 
-from flask import (Blueprint, Response, abort, current_app, flash, redirect, render_template,
-                   request, url_for)
+from flask import (Blueprint, Response, abort, current_app, flash, g, redirect, render_template,
+                   request, session, url_for)
 from sqlalchemy import func, or_
 
 from . import services
 from .auth import roles
-from .models import (STATUSES, AuditLog, ImportBatch, Milestone, RejectedRow, RetryItem, Shipment, db,
+from .models import (DB_DOWN, STATUSES, AuditLog, ImportBatch, Milestone, RejectedRow, RetryItem, Shipment, db,
                      utcnow)
 
 bp = Blueprint("views", __name__)
@@ -25,8 +25,18 @@ STATUS_COLORS = {
 }
 
 
+@bp.app_template_filter("local")
+def local_time(value, fmt="%d %b %Y, %H:%M"):
+    """Show a stored UTC time (or its ISO text) in Malaysian time."""
+    if isinstance(value, str):
+        value = datetime.fromisoformat(value)
+    return (value + services.LOCAL_OFFSET).strftime(fmt)
+
+
 @bp.app_context_processor
 def inject_globals():
+    if g.get("db_down"):
+        return {"outage": False, "pending_count": 0, "today": utcnow(), "STATUS_LABELS": STATUS_LABELS}
     return {
         "STATUS_LABELS": STATUS_LABELS, "STATUS_COLORS": STATUS_COLORS, "STATUSES": STATUSES,
         "DEPOTS": current_app.config["DEPOTS"], "CATEGORIES": current_app.config["CATEGORIES"],
@@ -83,14 +93,16 @@ def dashboard():
          "href": url_for("views.import_page")},
     ]
 
-    # Bar chart: status updates per day, last 8 days
-    days = [(now - timedelta(days=i)).date() for i in range(7, -1, -1)]
-    start = now.replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=7)
+    # Bar chart: status updates per day, last 8 days (Malaysian days)
+    local_now = now + services.LOCAL_OFFSET
+    days = [(local_now - timedelta(days=i)).date() for i in range(7, -1, -1)]
+    start = datetime.combine(days[0], datetime.min.time()) - services.LOCAL_OFFSET
     rows = Milestone.query.with_entities(Milestone.event_time).filter(Milestone.event_time >= start).all()
     per_day = {d: 0 for d in days}
     for (t,) in rows:
-        if t.date() in per_day:
-            per_day[t.date()] += 1
+        day = (t + services.LOCAL_OFFSET).date()
+        if day in per_day:
+            per_day[day] += 1
     bars = [{"label": d.strftime("%d %b"), "value": per_day[d]} for d in days]
 
     # Donut: shipments by current status
@@ -110,11 +122,12 @@ def dashboard():
     y_ticks = [step * i for i in range(5)]
 
     awaiting = by_status.get("CREATED", 0)
-    pending_retry = RetryItem.query.filter_by(state="PENDING").count()
+    queue = services.queue_counts() or {}
+    pending_retry = RetryItem.query.filter_by(state="PENDING").count() + (queue.get("waiting") or 0)
     return render_template("dashboard.html", kpis=kpis, bars=bars, y_ticks=y_ticks, y_top=y_ticks[-1],
                            donut=donut, circ=round(circ, 2), total=total, awaiting=awaiting,
                            pending_retry=pending_retry,
-                           failed_retry=RetryItem.query.filter_by(state="FAILED").count())
+                           failed_retry=RetryItem.query.filter_by(state="FAILED").count() + (queue.get("dead") or 0))
 
 
 # ------------------------------------------------------------------ shipment list
@@ -180,7 +193,7 @@ def export_csv():
                 "weight_kg", "current_status", "updated_at"])
     for s in filtered_shipments().all():
         w.writerow([s.shipment_ref, s.customer_name, s.origin_depot, s.destination, s.category,
-                    s.weight_kg, s.current_status, s.updated_at.isoformat(timespec="seconds")])
+                    s.weight_kg, s.current_status, local_time(s.updated_at, "%Y-%m-%dT%H:%M:%S+08:00")])
     return Response(buf.getvalue(), mimetype="text/csv",
                     headers={"Content-Disposition": "attachment; filename=shipments.csv"})
 
@@ -192,8 +205,7 @@ def shipment_new():
     form = request.form if request.method == "POST" else {}
     if request.method == "POST":
         try:
-            s = services.create_shipment(request.form)
-            db.session.commit()
+            s = services.add_shipment(request.form)
             flash(f"Shipment {s.shipment_ref} created.", "ok")
             return redirect(url_for("views.shipment_detail", ref=s.shipment_ref))
         except services.ValidationError as exc:
@@ -236,25 +248,46 @@ def shipment_delete(ref):
         return redirect(url_for("views.shipment_detail", ref=ref))
 
 
+def still_waiting(shipment):
+    """Updates this user sent to the queue that are not in the history yet (kept in the session)."""
+    keep, mine = [], []
+    for ref, status, depot, key, sent_at in session.get("waiting", []):
+        if ref == shipment.shipment_ref:
+            sent = datetime.fromisoformat(sent_at)
+            if any(m.idempotency_key == key or (m.status == status and m.recorded_at >= sent)
+                   for m in shipment.milestones):
+                continue
+            mine.append({"status": status, "depot": depot, "sent_at": sent, "late": utcnow() - sent > timedelta(minutes=10)})
+        keep.append([ref, status, depot, key, sent_at])
+    if len(keep) != len(session.get("waiting", [])):
+        session["waiting"] = keep
+    return mine
+
+
 @bp.route("/shipments/<ref>")
 def shipment_detail(ref):
     s = get_shipment_or_404(ref)
     pending = [r for r in RetryItem.query.filter_by(state="PENDING").all() if r.payload.get("shipment_ref") == ref]
-    return render_template("shipment_detail.html", s=s, pending=pending)
+    return render_template("shipment_detail.html", s=s, pending=pending, waiting=still_waiting(s))
 
 
 @bp.route("/shipments/<ref>/milestones", methods=["POST"])
 @roles("operator", "admin")
 def milestone_add(ref):
-    get_shipment_or_404(ref)
     try:
-        event_time = services.parse_time(request.form["event_time"]) if request.form.get("event_time") else None
+        event_time = services.parse_local_time(request.form["event_time"]) if request.form.get("event_time") else utcnow()
         result = services.submit_milestone(ref, request.form.get("status"), request.form.get("depot"),
                                            request.form.get("note"), event_time)
+        if result in ("sent", "held"):
+            status = request.form["status"].strip().upper()
+            session["waiting"] = (session.get("waiting", []) + [
+                [ref, status, request.form["depot"], services.idempotency_key(ref, status, event_time),
+                 utcnow().isoformat()]])[-20:]
+        if result == "held":
+            return render_template("unavailable.html", saved=True, ref=ref, status=status), 202
         msg = {"recorded": ("Milestone recorded.", "ok"),
                "duplicate": ("Duplicate update ignored (already recorded).", "warn"),
-               "sent": ("Update sent to the queue. It appears in the history within a few seconds "
-                        "(refresh the page).", "ok"),
+               "sent": ("Update sent. It shows in the history once it is saved, usually within seconds.", "ok"),
                "queued": ("Database unavailable - update saved to the retry queue.", "warn")}[result]
         flash(*msg)
     except (services.ValidationError, services.TransitionError) as exc:
@@ -272,8 +305,19 @@ def import_page():
         if not f or not f.filename:
             flash("Choose a CSV file to upload.", "error")
             return redirect(url_for("views.import_page"))
+        data, depot = f.read(), request.form.get("depot", "DEP-A")
         try:
-            batch = services.import_csv(f.read(), f.filename, request.form.get("depot", "DEP-A"))
+            if current_app.config["IMPORT_BUCKET"]:
+                try:
+                    name = services.upload_batch(data, f.filename, depot)
+                    session["uploads"] = (session.get("uploads", []) + [[name, utcnow().isoformat()]])[-5:]
+                    flash(f"{f.filename} received. Its rows are being checked now.", "ok")
+                    return redirect(url_for("views.import_page"))
+                except (services.ValidationError, *DB_DOWN):
+                    raise
+                except Exception as exc:  # noqa: BLE001 - S3 unreachable: import directly, like flow 4
+                    current_app.logger.warning("S3 upload failed, importing directly: %s", exc)
+            batch = services.import_csv(data, f.filename, depot)
             flash(f"Imported {batch.filename}: {batch.accepted} accepted, {batch.rejected} rejected.",
                   "ok" if not batch.rejected else "warn")
             return redirect(url_for("views.import_page", batch=batch.id))
@@ -281,10 +325,15 @@ def import_page():
             db.session.rollback()
             flash(f"File rejected: {exc}", "error")
             return redirect(url_for("views.import_page"))
-    batches = ImportBatch.query.order_by(ImportBatch.uploaded_at.desc()).limit(10).all()
+    batches = ImportBatch.query.order_by(ImportBatch.uploaded_at.desc(), ImportBatch.id.desc()).limit(10).all()
     selected = db.session.get(ImportBatch, request.args.get("batch", type=int)) if request.args.get("batch") else (batches[0] if batches else None)
     rejected = RejectedRow.query.filter_by(batch_id=selected.id).order_by(RejectedRow.row_number).all() if selected else []
-    return render_template("import.html", batches=batches, selected=selected, rejected=rejected,
+    checking = []
+    for name, sent_at in session.get("uploads", []):     # this user's files without a report yet
+        if not ImportBatch.query.filter_by(filename=name).first():
+            sent = datetime.fromisoformat(sent_at)
+            checking.append({"name": name, "sent_at": sent, "late": utcnow() - sent > timedelta(minutes=5)})
+    return render_template("import.html", checking=checking, via_s3=bool(current_app.config["IMPORT_BUCKET"]), batches=batches, selected=selected, rejected=rejected,
                            columns=services.CSV_COLUMNS)
 
 
@@ -294,7 +343,7 @@ def import_page():
 def retry_page():
     items = RetryItem.query.order_by(RetryItem.created_at.desc()).limit(50).all()
     counts = dict(db.session.query(RetryItem.state, func.count()).group_by(RetryItem.state).all())
-    return render_template("retry.html", items=items, counts=counts,
+    return render_template("retry.html", items=items, counts=counts, queue=services.queue_counts(),
                            max_attempts=current_app.config["RETRY_MAX_ATTEMPTS"])
 
 

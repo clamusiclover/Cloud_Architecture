@@ -126,6 +126,7 @@ Resources:
           from datetime import datetime
           import boto3
           s3, sqs = boto3.client("s3"), boto3.client("sqs")
+          Q = os.environ["QUEUE_URL"]
           COLS = ["shipment_ref", "customer_name", "origin_depot", "destination",
                   "category", "weight_kg", "status", "event_time"]
           STATUSES = {"CREATED", "DISPATCHED", "IN_TRANSIT", "ARRIVED", "DELIVERED"}
@@ -175,7 +176,7 @@ Resources:
               for rec in event["Records"]:
                   bucket = rec["s3"]["bucket"]["name"]
                   key = urllib.parse.unquote_plus(rec["s3"]["object"]["key"])
-                  name = key.rsplit("/", 1)[-1]
+                  name = key.split("/")[-1]
                   text = s3.get_object(Bucket=bucket, Key=key)["Body"].read().decode("utf-8-sig")
                   reader = csv.DictReader(io.StringIO(text))
                   ok, bad, seen = [], [], set()
@@ -190,19 +191,21 @@ Resources:
                           except ValueError as exc:
                               bad.append({"row": i, "reason": str(exc), "raw": ",".join(row.values())})
                   for j in range(0, len(ok), 10):
-                      res = sqs.send_message_batch(QueueUrl=os.environ["QUEUE_URL"], Entries=[
+                      res = sqs.send_message_batch(QueueUrl=Q, Entries=[
                           {"Id": str(n), "MessageBody": json.dumps(m), "MessageGroupId": m["shipment_ref"],
                            "MessageDeduplicationId": m["idempotency_key"]} for n, m in enumerate(ok[j:j + 10])])
                       if res.get("Failed"):
-                          raise RuntimeError(f"SQS rejected messages: {res['Failed']}")
-                  report = {"file": key, "total": len(ok) + len(bad), "queued": len(ok),
-                            "rejected": len(bad), "rejected_rows": bad}
-                  if bad:
-                      s3.put_object(Bucket=bucket, Key=f"rejected/{name}.report.json",
-                                    Body=json.dumps(report, indent=1), ContentType="application/json")
+                          raise RuntimeError(res["Failed"])
+                  rkey = f"{'rejected' if bad else 'processed'}/{name}.report.json"
+                  s3.put_object(Bucket=bucket, Key=rkey, Body=json.dumps({
+                      "file": key, "total": len(ok) + len(bad), "queued": len(ok), "rejected": len(bad),
+                      "rejected_rows": bad, "depot": ok[0]["origin_depot"] if ok else ""}))
+                  sqs.send_message(QueueUrl=Q, MessageGroupId="reports",
+                      MessageDeduplicationId=rec["s3"]["object"]["sequencer"],
+                      MessageBody=json.dumps({"report": rkey, "batch": name, "uploaded_at": rec["eventTime"]}))
                   s3.copy_object(Bucket=bucket, Key=f"processed/{name}", CopySource={"Bucket": bucket, "Key": key})
                   s3.delete_object(Bucket=bucket, Key=key)
-                  print(json.dumps({k: report[k] for k in ("file", "total", "queued", "rejected")}))
+                  print(key, len(ok), len(bad))
 
   ValidatorInvokePermission:
     Type: AWS::Lambda::Permission
@@ -320,6 +323,9 @@ Outputs:
   StatusQueueName:
     Value: !GetAtt StatusQueue.QueueName
     Export: { Name: !Sub "${ProjectName}-StatusQueueName" }
+  DeadLetterQueueUrl:
+    Value: !Ref StatusDeadLetterQueue
+    Export: { Name: !Sub "${ProjectName}-DlqUrl" }
   DeadLetterQueueName:
     Value: !GetAtt StatusDeadLetterQueue.QueueName
     Export: { Name: !Sub "${ProjectName}-DlqName" }

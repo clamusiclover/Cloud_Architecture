@@ -75,7 +75,7 @@
       <td>{{ s.category }}</td>
       <td>{{ '%.1f'|format(s.weight_kg) }} kg</td>
       <td><div>{{ s.origin_depot }}</div><div class="muted">→ {{ s.destination }}</div></td>
-      <td>{{ s.updated_at.strftime('%d.%m.%Y') }}<div class="muted">{{ s.updated_at.strftime('%H:%M') }}</div></td>
+      <td>{{ s.updated_at|local('%d.%m.%Y') }}<div class="muted">{{ s.updated_at|local('%H:%M') }}</div></td>
       <td>{{ status_pill(s.current_status) }}</td>
       <td>
         <details class="menu"><summary aria-label="Actions">···</summary>

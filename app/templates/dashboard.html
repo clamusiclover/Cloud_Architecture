@@ -57,7 +57,7 @@
     </svg>
     <span class="ico">{{ icon('retry') }}</span>
     <div class="num">{{ pending_retry }}<small>updates</small></div>
-    <p>{{ pending_retry }} updates <span class="warn">are waiting</span> in the retry queue{% if failed_retry %}, {{ failed_retry }} failed{% endif %}.</p>
+    <p>{{ pending_retry }} updates <span class="warn">are waiting</span> to be saved{% if failed_retry %}, {{ failed_retry }} failed{% endif %}.</p>
   </a>
 
   <div class="card donut-card">
