@@ -176,7 +176,8 @@ GOOD = dict(ROW, shipment_ref="SHP-000900", status="DISPATCHED", event_time="202
 @pytest.mark.parametrize("change", [
     {"shipment_ref": "SHP-9"}, {"customer_name": " "}, {"customer_name": "x" * 121}, {"destination": "x" * 121},
     {"origin_depot": ""}, {"origin_depot": "MARS"}, {"category": "Gold"}, {"weight_kg": "abc"}, {"weight_kg": "nan"},
-    {"weight_kg": "0.001"}, {"weight_kg": "30001"}, {"status": "LOST"}, {"event_time": "28/11/2026"}], ids=str)
+    {"weight_kg": "0.001"}, {"weight_kg": "30001"}, {"status": "LOST"}, {"event_time": "28/11/2026"},
+    {"event_time": "9999-12-31T23:59:59"}, {"event_time": "0001-01-01T00:00:00"}], ids=str)
 def test_tc63_both_import_routes_reject_the_same_rows(app, change):
     """The Lambda (normal route) and the app itself (when S3 cannot be reached) follow the same rules,
     also for a shipment that already exists."""

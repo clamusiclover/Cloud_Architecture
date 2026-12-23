@@ -80,7 +80,7 @@ Write two or three sentences after the lab session: what passed, what failed and
 
 ## Local tests (not lab evidence)
 
-Run with `pytest` on 23 December 2026 with a fake queue: **107 of 107 passed** on a local MySQL 8.0.23 server, and 106 of 107 on SQLite, which skips TC61. The numbers go from TC01 to TC70, and some tests run several times with different values. TC01 to TC23 also passed on MySQL 8.4.3 on 20 December. This does not replace the lab tests on RDS.
+Run with `pytest` on 23 December 2026 with a fake queue: **120 of 120 passed** on a local MySQL 8.0.23 server, and 118 of 120 on SQLite, which skips TC61 and TC74. The numbers go from TC01 to TC75, and some tests run several times with different values. TC01 to TC23 also passed on MySQL 8.4.3 on 20 December. This does not replace the lab tests on RDS.
 
 To run them on MySQL, set `TEST_DATABASE_URL` to an **empty test database**. The tests delete every table in it.
 
@@ -115,6 +115,11 @@ To run them on MySQL, set `TEST_DATABASE_URL` to an **empty test database**. The
 | TC65 to TC68 | Migration: every history row is compared, missing values are found, and the run is in the audit log |
 | TC69 | An update from the dead-letter queue can be sent again after the cause is fixed |
 | TC70 | The templates follow A2: TLS to the database, encrypted disks and the alarms in Table 20 |
+| TC71 | A time before 2000 or in the future is refused, and the pages keep working |
+| TC72 | The time now is accepted in Malaysian time (page) and UTC (API) |
+| TC73 | Errors do not show database details, and an API call over 2 MB gets 413 |
+| TC74 | Two servers that start together set up the database once (MySQL only) |
+| TC75 | Sign-in never leads to another website |
 
 The loads of L23 and L24 were also tried on a laptop with MySQL 8.0.23, the real Lambda and worker code, and stand-ins for S3 and SQS. All 1,500 rows were saved in 30 seconds. A one-minute burst sent 501 updates a minute, and all 500 were saved within 3 seconds of the last request. The full 15 minutes were not run, and AWS will give different times. After the last code changes the one-minute burst was run again: 501 updates a minute, 500 of 500 saved 3 seconds after the last request.
 

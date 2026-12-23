@@ -57,7 +57,7 @@
     <div class="card">
       <div class="card-head"><h2>Expected format</h2></div>
       <div class="codebox">{{ columns|join(',') }}<br>SHP-000101,Kris Payer,DEP-A,Penang Retail Hub,Parcel,12.5,DISPATCHED,2026-11-28T09:15:00</div>
-      <p class="help">Rules: shipment_ref like SHP-000123 · status one of {{ STATUSES|join(', ') }} · ISO event_time in UTC · weight 0.01 to 30000 kg · names up to 120 characters · valid transition · no duplicates (same shipment + status + time).</p>
+      <p class="help">Rules: shipment_ref like SHP-000123 · status one of {{ STATUSES|join(', ') }} · ISO event_time in UTC, not in the future · weight 0.01 to 30000 kg · names up to 120 characters · valid transition · no duplicates (same shipment + status + time).</p>
       <p class="help">Sample file: <code>sample_data/depot_A_batch.csv</code> (contains deliberate bad rows).</p>
     </div>
     <div class="card">

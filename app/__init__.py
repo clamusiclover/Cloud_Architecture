@@ -8,7 +8,7 @@ from datetime import timedelta
 
 from flask import Flask, g, jsonify, render_template, request
 
-from .models import DB_DOWN, db
+from .models import DB_DOWN, db, one_server_at_a_time
 
 
 def create_app(test_config=None):
@@ -51,7 +51,8 @@ def create_app(test_config=None):
     def create_tables():
         """The app must also start during a database outage, to accept updates into the queue."""
         try:
-            db.create_all()
+            with one_server_at_a_time():
+                db.create_all()
             app.extensions["tables_ready"] = True
         except DB_DOWN as exc:
             db.session.rollback()

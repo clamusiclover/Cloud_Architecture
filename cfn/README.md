@@ -17,17 +17,21 @@ Stacks share IDs through exports named `logistics-poc-*` (for example `logistics
 ## Deploy (about 15 minutes, RDS is the slow part)
 
 1. Start the Learner Lab and open **AWS CloudShell** (or load the lab credentials into Git Bash).
-2. Get the code: `git clone https://github.com/clamusiclover/Cloud_Architecture.git && cd Cloud_Architecture`
+2. Get the code: `git clone -b edwin-branch-a3 https://github.com/clamusiclover/Cloud_Architecture.git && cd Cloud_Architecture`. The login is only on this branch until it is merged into `main`.
 3. Run:
    ```bash
    bash cfn/deploy.sh
    ```
-   It asks for an alert email, detects your IP for SSH, deploys stacks 0 → 5, and uploads the app (the last commit) to `s3://logistics-poc-imports-<account-id>/app/` before stack 4. There is no password prompt any more: Secrets Manager generates the RDS password in stack 2 and each EC2 instance reads it at boot through LabRole.
+   It asks for an alert email, allows SSH from the IP of the terminal it runs in (in CloudShell, set `TEAM_IP_CIDR=<your own IP>/32` or use Session Manager), deploys stacks 0 → 5, and uploads the app (the last commit) to `s3://logistics-poc-imports-<account-id>/app/` before stack 4. There is no password prompt any more: Secrets Manager generates the RDS password in stack 2 and each EC2 instance reads it at boot through LabRole.
 
    **First deploy after this change:** run `bash cfn/delete.sh` first if an older stack 2 still exists. RDS encryption can only be set when the instance is created, and the fixed instance name stops CloudFormation from replacing it in place. The same goes for the MySQL 8.0 → 8.4 change: a stack created with 8.0 would need a major-version upgrade, so delete and redeploy instead. On 8.4 the master user signs in with `caching_sha2_password`; the app's PyMySQL handles that through the `cryptography` package already in `requirements.txt`. If db.t3.micro is refused for 8.4, check with `aws rds describe-orderable-db-instance-options --engine mysql --engine-version 8.4 --query "OrderableDBInstanceOptions[].DBInstanceClass"` and pick an allowed micro/small class.
 4. Confirm the SNS subscription email, then open the **App URL** it prints. The instances need about 5 minutes on first boot. Sign in as `operator1`, `cs1` or `admin1`; the script prints the command that shows their password (from Secrets Manager).
 
    **If stacks 1–5 are still up from before the login was added**, run `bash cfn/delete.sh` first, so that the demo users are created with the password in Secrets Manager.
+
+**If a stack fails**, fix the cause or use a fallback from the end of this file, then run the script again. It deletes a stack whose first create failed before it tries again.
+
+**New code while the stacks are up:** commit it, run `ONLY=4 bash cfn/deploy.sh`, then `aws autoscaling start-instance-refresh --auto-scaling-group-name logistics-poc-asg`. Without the refresh, the running servers keep the old code.
 
 **Stretch (optional):** `STRETCH=true bash cfn/deploy.sh` also deploys stack 0 and stack 6 in us-west-2: a KMS key there and the cross-Region read replica. It adds about 15 minutes and about $0.02/h. To show the DR idea before deleting it, promote the replica: `aws rds promote-read-replica --region us-west-2 --db-instance-identifier logistics-poc-db-replica`.
 

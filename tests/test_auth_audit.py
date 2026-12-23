@@ -228,6 +228,13 @@ def test_tc37_audit_log_is_append_only(client):
     assert entries(ref)[0].who == "admin-user"
 
 
+@pytest.mark.parametrize("target", ["https://evil.example", "//evil.example", "/\\evil.example", "/\t/evil.example", "/\n/evil.example"])
+def test_tc75_sign_in_never_leads_to_another_website(app, target):
+    auth.save_user("operator9", "operator", PASSWORD)
+    r = app.test_client().post("/login", query_string={"next": target}, data={"username": "operator9", "password": PASSWORD})
+    assert (r.status_code, r.location) == (302, "/")
+
+
 # ---------------------------------------------------------------- templates
 def test_tc38_queue_age_alarm_and_login_settings_in_templates():
     decode = pytest.importorskip("cfnlint.decode").decode

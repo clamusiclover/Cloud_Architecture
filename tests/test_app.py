@@ -1,13 +1,17 @@
 """Functional tests that double as A3 test evidence (run: pytest -v)."""
+import os
 import re
+import subprocess
+import sys
 import threading
 from datetime import timedelta
 
 import pytest
 from sqlalchemy import inspect
+from sqlalchemy.exc import OperationalError
 
 from app import services
-from app.models import ImportBatch, Milestone, RetryItem, Shipment, db, utcnow
+from app.models import ImportBatch, Milestone, RetryItem, Shipment, User, db, utcnow
 
 SHIP = {"customer_name": "Test Customer", "origin_depot": "DEP-A", "destination": "Ipoh Distribution",
         "category": "Parcel", "weight_kg": "12.5"}
@@ -252,3 +256,53 @@ def test_tc64_parked_updates_for_one_shipment_are_replayed_in_order(client, monk
     history = client.get(f"/api/shipments/{ref}").get_json()["history"]
     assert [h["status"] for h in history] == ["IN_TRANSIT", "DISPATCHED", "CREATED"]
     assert {i.state for i in RetryItem.query} == {"DONE"}
+
+
+@pytest.mark.parametrize("time", ["9999-12-31T23:59:59", "0001-01-01T00:00:00", "tomorrow"])
+def test_tc71_impossible_times_are_refused_and_never_break_the_pages(client, time):
+    if time == "tomorrow":
+        time = (utcnow() + timedelta(days=1)).isoformat()
+    ref = make(client)
+    step = {"status": "DISPATCHED", "depot": "DEP-A", "event_time": time}
+    r = client.post("/api/milestones", json=dict(step, shipment_ref=ref))
+    assert r.status_code == 400 and "event_time" in r.get_json()["error"]
+    assert b"in the future" in client.post(f"/shipments/{ref}/milestones", data=step, follow_redirects=True).data
+    assert Milestone.query.count() == 1
+    assert client.get("/").status_code == client.get(f"/shipments/{ref}").status_code == 200
+
+
+def test_tc72_the_time_now_is_accepted_in_both_time_zones(client):
+    now, web, api = utcnow(), make(client), make(client)
+    client.post(f"/shipments/{web}/milestones", data={            # typed on the page, in Malaysian time
+        "status": "DISPATCHED", "depot": "DEP-A", "event_time": (now + timedelta(hours=8)).isoformat()})
+    r = client.post("/api/milestones", json={                     # UTC, from a depot clock that runs 2 minutes fast
+        "shipment_ref": api, "status": "DISPATCHED", "depot": "DEP-A", "event_time": (now + timedelta(minutes=2)).isoformat()})
+    assert r.status_code == 201
+    assert Milestone.query.filter_by(status="DISPATCHED", event_time=now).count() == 1
+
+
+def test_tc73_errors_do_not_show_database_details_and_large_api_calls_get_413(app, client, monkeypatch):
+    def down(*_args, **_kwargs):
+        raise OperationalError("SELECT 1", {}, Exception("Can't connect to 'logistics-poc-db.example' as 'admin'"))
+    r = client.post("/api/shipments", data=b"{" * (2 * 1024 * 1024 + 1), content_type="application/json")
+    assert r.status_code == 413 and "2 MB" in r.get_json()["error"]
+    monkeypatch.setattr(db.session, "execute", down)
+    r = app.test_client().get("/health")
+    assert r.status_code == 503 and r.get_json() == {"status": "degraded", "database": "unavailable"}
+
+
+def test_tc74_two_servers_starting_together_set_up_the_database_once(app):
+    """Auto Scaling starts two servers at once, and each runs `flask seed` on the same empty database."""
+    if db.engine.dialect.name == "sqlite":
+        pytest.skip("needs MySQL (TEST_DATABASE_URL): every server has its own SQLite file")
+    db.session.remove()
+    db.drop_all()
+    env = dict(os.environ, DATABASE_URL=os.environ["TEST_DATABASE_URL"], DEMO_PASSWORD="correct-horse-1")
+    servers = [subprocess.Popen([sys.executable, "-m", "flask", "--app", "run", "seed"], env=env,
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) for _ in range(2)]
+    output = [s.communicate(timeout=60)[0] for s in servers]
+    assert [s.returncode for s in servers] == [0, 0], output
+    assert (Shipment.query.count(), User.query.count()) == (60, 3)
+    found = inspect(db.engine)
+    for table in db.metadata.sorted_tables:
+        assert {i.name for i in table.indexes} <= {i["name"] for i in found.get_indexes(table.name)}, table.name

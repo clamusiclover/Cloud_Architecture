@@ -1,5 +1,5 @@
 """JSON API used by depot systems, the burst test script and the ALB health check."""
-from flask import Blueprint, jsonify, request
+from flask import Blueprint, current_app, jsonify, request
 from sqlalchemy import text
 
 from . import services
@@ -22,8 +22,9 @@ def health():
     try:
         db.session.execute(text("SELECT 1"))
         return jsonify(status="ok", database="ok")
-    except Exception as exc:  # noqa: BLE001 - health check reports any DB error
-        return jsonify(status="degraded", database=str(exc)[:200]), 503
+    except Exception as exc:  # noqa: BLE001 - any database error. Details go to the log: this page is public
+        current_app.logger.error("health check failed: %s", exc)
+        return jsonify(status="degraded", database="unavailable"), 503
 
 
 @bp.route("/api/shipments", methods=["GET"])

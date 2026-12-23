@@ -1,7 +1,8 @@
+from contextlib import contextmanager
 from datetime import datetime, timezone
 
 from flask_sqlalchemy import SQLAlchemy
-from sqlalchemy import event
+from sqlalchemy import event, text
 from sqlalchemy.exc import InterfaceError, OperationalError
 
 db = SQLAlchemy()
@@ -21,6 +22,21 @@ TRANSITIONS = {
     "ARRIVED": {"DISPATCHED", "DELIVERED"},
     "DELIVERED": set(),
 }
+
+
+@contextmanager
+def one_server_at_a_time():
+    """Auto Scaling starts two servers at once. Only one may create the tables or the demo data, the
+    other waits up to 25 seconds (less than the read timeout) and then finds them ready."""
+    if db.engine.dialect.name != "mysql":
+        yield
+        return
+    with db.engine.connect() as conn:       # MySQL frees the lock by itself if this server stops
+        conn.execute(text("SELECT GET_LOCK(CONCAT('setup-', DATABASE()), 25)"))
+        try:
+            yield
+        finally:
+            conn.execute(text("SELECT RELEASE_LOCK(CONCAT('setup-', DATABASE()))"))
 
 
 def utcnow():

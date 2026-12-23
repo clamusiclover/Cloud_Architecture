@@ -3,12 +3,12 @@ import io
 import math
 from datetime import datetime, timedelta
 
-from flask import (Blueprint, Response, abort, current_app, flash, g, redirect, render_template,
+from flask import (Blueprint, Response, abort, current_app, flash, g, jsonify, redirect, render_template,
                    request, session, url_for)
 from sqlalchemy import func, or_
 
 from . import services
-from .auth import roles
+from .auth import is_api, roles
 from .models import (DB_DOWN, STATUSES, AuditLog, ImportBatch, Milestone, RejectedRow, RetryItem, Shipment, db,
                      utcnow)
 
@@ -299,6 +299,8 @@ def milestone_add(ref):
 # ------------------------------------------------------------------ CSV import
 @bp.app_errorhandler(413)
 def file_too_large(_exc):
+    if is_api():
+        return jsonify(error="the body is larger than 2 MB"), 413
     flash("The file is larger than 2 MB. Split it and upload the parts.", "error")
     return redirect(url_for("views.import_page"))
 

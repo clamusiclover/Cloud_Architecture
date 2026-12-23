@@ -91,7 +91,7 @@ python3 -m venv .venv && source .venv/bin/activate     # Windows: .venv\Scripts\
 pip install -r requirements.txt
 flask --app run seed                                  # demo users (shows their password) + 60 synthetic shipments
 flask --app run run --debug                           # http://127.0.0.1:5000
-pytest -v                                             # functional tests (TC01–TC70)
+pytest -v                                             # functional tests (TC01–TC75)
 ```
 
 Try it:
@@ -152,7 +152,7 @@ sample_data/    depot_A_batch.csv with deliberate bad rows, legacy/ (synthetic e
 sql/            schema.sql (MySQL 8.4 reference DDL)
 deploy/         user-data.sh for EC2 (manual build)
 cfn/            CloudFormation stacks 0-5, stretch stack 6 + deploy.sh / delete.sh (Learner Lab build)
-tests/          pytest functional tests TC01-TC70 (SQS flows use a fake queue)
+tests/          pytest functional tests TC01-TC75 (SQS flows use a fake queue)
 docs/           A1/, A2/ (final reports + figures), A3/ (lab notes, test evidence, cost log),
                 diagrams/ (team draw.io masters), screenshots/, TEAM_PLAN.md, fact_check_A1_A2.md
 .devcontainer/  GitHub Codespaces setup

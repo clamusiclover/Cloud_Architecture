@@ -96,7 +96,8 @@ def sign_in(username, password):
 
 def safe_next(target):
     """Only follow links inside this site after sign-in."""
-    if target and target.startswith("/") and not target.startswith(("//", "/\\")):
+    # isprintable: browsers drop tabs and line breaks, so "/<tab>/other.site" would become "//other.site"
+    if target and target.startswith("/") and not target.startswith(("//", "/\\")) and target.isprintable():
         return target
     return url_for("views.dashboard")
 

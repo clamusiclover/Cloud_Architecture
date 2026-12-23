@@ -3,7 +3,7 @@ import time
 import click
 
 from . import auth, services
-from .models import ROLES
+from .models import ROLES, one_server_at_a_time
 
 
 def register(app):
@@ -31,9 +31,10 @@ def register(app):
     @click.option("--shipments", default=60, show_default=True)
     def seed(shipments):
         """Create the demo users and load synthetic data (only what is missing)."""
-        click.echo(auth.seed_users())
         from scripts.seed import seed_database
-        click.echo(seed_database(shipments))
+        with one_server_at_a_time():
+            click.echo(auth.seed_users())
+            click.echo(seed_database(shipments))
 
     @app.cli.command("create-user")
     @click.argument("username")

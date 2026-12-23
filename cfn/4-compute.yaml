@@ -135,8 +135,8 @@ Resources:
                 chmod 600 .env
                 unset DB_PASS SESSION_KEY
 
-                # Create the demo users and seed synthetic data once (skips what already
-                # exists; the second instance may lose the race, which is harmless)
+                # Create the demo users and seed synthetic data once. The second server waits
+                # for the first one and then skips what already exists.
                 DEMO_PASSWORD="$DEMO_PASS" .venv/bin/flask --app run seed || true
                 unset DEMO_PASS
                 set -x

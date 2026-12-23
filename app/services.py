@@ -18,6 +18,7 @@ from .models import (DB_DOWN, STATUSES, TRANSITIONS, AppSetting, AuditLog, Impor
 
 REF_RE = re.compile(r"^SHP-\d{6}$")
 LOCAL_OFFSET = timedelta(hours=8)  # Malaysian time. Everything is stored in UTC and shown in local time.
+CLOCK_SLACK = timedelta(minutes=5)  # a depot clock may run a little fast
 CSV_COLUMNS = ["shipment_ref", "customer_name", "origin_depot", "destination",
                "category", "weight_kg", "status", "event_time"]
 
@@ -69,21 +70,25 @@ def audit_fields(shipment):
             "current_status": shipment.current_status}
 
 
-def parse_time(value):
+def parse_time(value, offset=timedelta(0)):
+    """The time when something happened, as UTC. `offset` is how far the given time is ahead of UTC."""
     value = str(value or "").strip()
     if not value:
         raise ValidationError("event_time is empty")
     for fmt in ("%Y-%m-%dT%H:%M:%S", "%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M", "%Y-%m-%d %H:%M"):
         try:
-            return datetime.strptime(value, fmt)
+            time = datetime.strptime(value, fmt)
         except ValueError:
             continue
+        if time.year < 2000 or time - offset > utcnow() + CLOCK_SLACK:
+            raise ValidationError(f"event_time '{value}' is before 2000 or in the future")
+        return time - offset
     raise ValidationError(f"event_time '{value}' is not ISO format (YYYY-MM-DDTHH:MM:SS)")
 
 
 def parse_local_time(value):
     """A time typed on a page (Malaysian time), as UTC."""
-    return parse_time(value) - LOCAL_OFFSET
+    return parse_time(value, LOCAL_OFFSET)
 
 
 def idempotency_key(ref, status, event_time):

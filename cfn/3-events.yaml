@@ -123,7 +123,7 @@ Resources:
         # (status transitions, "already recorded") are applied by the queue consumer.
         ZipFile: |
           import csv, io, json, os, re, urllib.parse
-          from datetime import datetime
+          from datetime import datetime, timedelta
           import boto3
           s3, sqs = boto3.client("s3"), boto3.client("sqs")
           Q = os.environ["QUEUE_URL"]
@@ -151,22 +151,23 @@ Resources:
               if status not in STATUSES:
                   raise ValueError(f"unknown status '{status}'")
               t = parse_time(r["event_time"])
+              if t.year < 2000 or t > datetime.utcnow() + timedelta(minutes=5):
+                  raise ValueError(f"event_time '{t}' is before 2000 or in the future")
               key = f"{ref}:{status}:{t:%Y%m%dT%H%M%S}"
               if key in seen:
                   raise ValueError("duplicate row in this file")
               for c in COLS[1:6]:
                   if not 0 < len(r[c]) <= 120:
                       raise ValueError(f"{c} is required, at most 120 characters")
-              if r["origin_depot"] not in DEPOTS:
-                  raise ValueError(f"unknown depot '{r['origin_depot']}'")
-              if r["category"] not in CATEGORIES:
-                  raise ValueError(f"unknown category '{r['category']}'")
+              for c, known in ("origin_depot", DEPOTS), ("category", CATEGORIES):
+                  if r[c] not in known:
+                      raise ValueError(f"unknown {c} '{r[c]}'")
               try:
                   w = float(r["weight_kg"])
               except ValueError:
-                  raise ValueError("weight_kg must be a number")
+                  w = 0
               if not 0.01 <= w <= 30000:
-                  raise ValueError("weight_kg must be between 0.01 and 30000")
+                  raise ValueError("weight_kg must be from 0.01 to 30000")
               seen.add(key)
               return dict(r, shipment_ref=ref, status=status, event_time=t.isoformat(), idempotency_key=key)
 
