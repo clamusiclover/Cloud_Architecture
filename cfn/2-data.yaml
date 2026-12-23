@@ -44,6 +44,20 @@ Resources:
         - { Key: Project, Value: CT141-S04 }
         - { Key: Owner, Value: !Ref Owner }
 
+  # First password of the demo users operator1, cs1 and admin1 (R19). The team reads it from here:
+  # deploy.sh prints the command. Only its hash is stored in the database.
+  AppLoginSecret:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Description: !Sub "${ProjectName} first password of the app demo users (generated)"
+      KmsKeyId: !ImportValue { "Fn::Sub": "${ProjectName}-KmsKeyArn" }
+      GenerateSecretString:
+        PasswordLength: 16
+        ExcludePunctuation: true
+      Tags:
+        - { Key: Project, Value: CT141-S04 }
+        - { Key: Owner, Value: !Ref Owner }
+
   # Adds host, port, engine and dbname to the secret once the instance exists.
   DbSecretAttachment:
     Type: AWS::SecretsManager::SecretTargetAttachment
@@ -106,3 +120,6 @@ Outputs:
   DbSecretArn:
     Value: !Ref DbSecret
     Export: { Name: !Sub "${ProjectName}-DbSecretArn" }
+  AppLoginSecretArn:
+    Value: !Ref AppLoginSecret
+    Export: { Name: !Sub "${ProjectName}-AppLoginSecretArn" }

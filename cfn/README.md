@@ -6,10 +6,10 @@ The whole A3 build as CloudFormation stacks 0–5, plus an optional stretch stac
 | --- | --- | --- | --- | --- |
 | 0 | [0-kms.yaml](0-kms.yaml) | Member 1 | **NEW:** customer-managed KMS key + alias `alias/logistics-poc-data` for S3, RDS, SQS, the DB secret and the backup vault. Kept between sessions | – |
 | 1 | [1-network.yaml](1-network.yaml) | Member 1 | VPC 10.0.0.0/16, 2 public + 2 private subnets (1a/1b), IGW, route tables, sg-alb / sg-app / sg-db | – |
-| 2 | [2-data.yaml](2-data.yaml) | Member 2 | DB subnet group, RDS MySQL 8.4 db.t3.micro, gp2 20 GB, single-AZ, database `logistics`, **encrypted with the KMS key**; **NEW:** Secrets Manager secret with a generated master password | 0, 1 |
+| 2 | [2-data.yaml](2-data.yaml) | Member 2 | DB subnet group, RDS MySQL 8.4 db.t3.micro, gp2 20 GB, single-AZ, database `logistics`, **encrypted with the KMS key**; **NEW:** Secrets Manager secret with a generated master password, and one with the first password of the app's demo users | 0, 1 |
 | 3 | [3-events.yaml](3-events.yaml) | Member 3 | S3 import bucket (versioning, **SSE-KMS**), Lambda CSV validator ★, SQS FIFO queue + DLQ ★ (**SSE-KMS**), SNS email ★, DLQ alarm, CloudTrail ★ | 0 |
 | 4 | [4-compute.yaml](4-compute.yaml) | Member 1 | Launch template (AL2023, t3.micro, gp2 8 GB root disk, LabInstanceProfile, installs the app, **reads the DB password from Secrets Manager**), ALB ★ + target group (/health), ASG ★ min 2 / max 3, CPU 60%; **NEW:** WAF ★ web ACL on the ALB (rate limit per IP, AWS Common Rule Set, Known Bad Inputs) | 1, 2, 3 |
-| 5 | [5-monitoring.yaml](5-monitoring.yaml) | Member 3 | CloudWatch dashboard, alarms (5xx, unhealthy hosts, CPU, Lambda errors) → SNS; **NEW:** AWS Backup ★ plan (daily RDS backup, 1-day retention) into a KMS-encrypted vault | 0, 2, 3, 4 |
+| 5 | [5-monitoring.yaml](5-monitoring.yaml) | Member 3 | CloudWatch dashboard, alarms (5xx, unhealthy hosts, CPU, Lambda errors, update waiting over 120 s in the queue) → SNS; **NEW:** AWS Backup ★ plan (daily RDS backup, 1-day retention) into a KMS-encrypted vault | 0, 2, 3, 4 |
 | 6 | [6-replica.yaml](6-replica.yaml) | Member 3 | **STRETCH, us-west-2:** DR VPC 10.1.0.0/16 (2 private subnets, no internet route), encrypted RDS db.t3.micro cross-Region read replica of the primary. Only with `STRETCH=true` | 0 (in us-west-2), 2 |
 
 Stacks share IDs through exports named `logistics-poc-*` (for example `logistics-poc-VpcId`) and read them with `!ImportValue`. ★ = needs lecturer confirmation (see TEAM_PLAN.md).
@@ -25,7 +25,9 @@ Stacks share IDs through exports named `logistics-poc-*` (for example `logistics
    It asks for an alert email, detects your IP for SSH, deploys stacks 0 → 5, and uploads the app (the last commit) to `s3://logistics-poc-imports-<account-id>/app/` before stack 4. There is no password prompt any more: Secrets Manager generates the RDS password in stack 2 and each EC2 instance reads it at boot through LabRole.
 
    **First deploy after this change:** run `bash cfn/delete.sh` first if an older stack 2 still exists. RDS encryption can only be set when the instance is created, and the fixed instance name stops CloudFormation from replacing it in place. The same goes for the MySQL 8.0 → 8.4 change: a stack created with 8.0 would need a major-version upgrade, so delete and redeploy instead. On 8.4 the master user signs in with `caching_sha2_password`; the app's PyMySQL handles that through the `cryptography` package already in `requirements.txt`. If db.t3.micro is refused for 8.4, check with `aws rds describe-orderable-db-instance-options --engine mysql --engine-version 8.4 --query "OrderableDBInstanceOptions[].DBInstanceClass"` and pick an allowed micro/small class.
-4. Confirm the SNS subscription email, then open the **App URL** it prints. The instances need about 5 minutes on first boot.
+4. Confirm the SNS subscription email, then open the **App URL** it prints. The instances need about 5 minutes on first boot. Sign in as `operator1`, `cs1` or `admin1`; the script prints the command that shows their password (from Secrets Manager).
+
+   **If stacks 1–5 are still up from before the login was added**, run `bash cfn/delete.sh` first, so that the demo users are created with the password in Secrets Manager.
 
 **Stretch (optional):** `STRETCH=true bash cfn/deploy.sh` also deploys stack 0 and stack 6 in us-west-2: a KMS key there and the cross-Region read replica. It adds about 15 minutes and about $0.02/h. To show the DR idea before deleting it, promote the replica: `aws rds promote-read-replica --region us-west-2 --db-instance-identifier logistics-poc-db-replica`.
 
@@ -56,6 +58,7 @@ cfn-lint cfn/*.yaml
 - No NAT gateway: EC2 sits in the public subnets with a public IP, but sg-app only accepts port 80 from sg-alb (and SSH from your IP). RDS stays in the private subnets with no internet route.
 - The S3 bucket name ends with the account ID (`logistics-poc-imports-<account-id>`), because bucket names are global and `logistics-poc-imports` may already be taken.
 - The DB password lives in Secrets Manager (encrypted with the KMS key). It is no longer in the stack parameters or the EC2 user data. The boot script reads it with LabRole, with shell tracing switched off so it doesn't reach the cloud-init log, and writes it only to `/opt/logitrack/.env` (mode 600). Rotation isn't set up: it needs a rotation Lambda, and the app reads the password only at boot.
+- `SECRET_KEY` signs the login cookies and must be the same on every instance, because the ALB sends one user's requests to any of them. The boot script derives it from the shared DB password, so nothing extra has to be stored.
 - The ALB has an AWS WAF web ACL. The Common Rule Set's 8 KB body-size rule is set to *count*, because the Import page accepts CSV uploads up to 2 MB. Health checks don't pass through WAF.
 - AWS Backup assumes `LabRole`. If backup jobs fail with an IAM or "role cannot be assumed" error, the Lab doesn't let Backup use LabRole: redeploy with `ENABLE_BACKUP=false` and rely on the RDS automated backups plus a manual snapshot.
 

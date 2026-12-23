@@ -10,6 +10,31 @@ CREATE TABLE app_settings (
 ) ENGINE=InnoDB;
 
 
+CREATE TABLE audit_log (
+	id INTEGER NOT NULL AUTO_INCREMENT, 
+	at DATETIME NOT NULL, 
+	who VARCHAR(60) NOT NULL, 
+	action VARCHAR(30) NOT NULL, 
+	entity VARCHAR(60) NOT NULL, 
+	before_data JSON, 
+	after_data JSON, 
+	PRIMARY KEY (id)
+) ENGINE=InnoDB;
+
+CREATE INDEX ix_audit_log_at ON audit_log (at);
+CREATE INDEX ix_audit_log_entity ON audit_log (entity);
+
+CREATE TABLE users (
+	id INTEGER NOT NULL AUTO_INCREMENT, 
+	username VARCHAR(60) NOT NULL, 
+	password_hash VARCHAR(255) NOT NULL, 
+	`role` VARCHAR(10) NOT NULL, 
+	created_at DATETIME NOT NULL, 
+	PRIMARY KEY (id), 
+	UNIQUE (username)
+) ENGINE=InnoDB;
+
+
 CREATE TABLE import_batches (
 	id INTEGER NOT NULL AUTO_INCREMENT, 
 	filename VARCHAR(255) NOT NULL, 

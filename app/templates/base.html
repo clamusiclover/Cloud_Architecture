@@ -22,8 +22,11 @@
     </a>
     <a class="nav-link {{ 'active' if ep == 'views.dashboard' }}" href="{{ url_for('views.dashboard') }}" title="Dashboard">{{ icon('pie') }}</a>
     <a class="nav-link {{ 'active' if ep.startswith('views.shipment') }}" href="{{ url_for('views.shipments') }}" title="Shipments">{{ icon('list') }}</a>
+    {% if can_write %}
     <a class="nav-link {{ 'active' if ep == 'views.import_page' }}" href="{{ url_for('views.import_page') }}" title="Import depot batch">{{ icon('upload') }}</a>
     <a class="nav-link {{ 'active' if ep.startswith('views.retry') }}" href="{{ url_for('views.retry_page') }}" title="Retry queue">{{ icon('retry') }}</a>
+    {% endif %}
+    {% if is_admin %}<a class="nav-link {{ 'active' if ep == 'views.audit_page' }}" href="{{ url_for('views.audit_page') }}" title="Audit log">{{ icon('shield') }}</a>{% endif %}
     <div class="spacer"></div>
     <a class="nav-link" href="{{ url_for('api.health') }}" title="Health check (used by the ALB)">{{ icon('pulse') }}</a>
   </aside>
@@ -36,10 +39,12 @@
       <span class="today">Today, {{ today.strftime('%a %d %b') }}</span>
       <div class="right">
         {% if outage %}<a class="outage-badge" href="{{ url_for('views.retry_page') }}">Simulated outage ON</a>{% endif %}
-        <a class="icon-btn" href="{{ url_for('views.retry_page') }}" title="Settings &amp; failure injection">{{ icon('settings') }}</a>
+        {% if can_write %}<a class="icon-btn" href="{{ url_for('views.retry_page') }}" title="Settings &amp; failure injection">{{ icon('settings') }}</a>
         <a class="icon-btn" href="{{ url_for('views.retry_page') }}" title="Pending retries">{{ icon('bell') }}
-          {% if pending_count %}<span class="dot">{{ pending_count }}</span>{% endif %}</a>
-        <div class="avatar" title="Operator (demo user)">OP</div>
+          {% if pending_count %}<span class="dot">{{ pending_count }}</span>{% endif %}</a>{% endif %}
+        <div class="avatar" aria-hidden="true">{{ user.username[:2]|upper }}</div>
+        <div class="who">{{ user.username }}<span>{{ ROLE_LABELS[user.role] }}</span></div>
+        <form method="post" action="{{ url_for('auth.logout') }}"><button class="btn btn-light btn-sm" type="submit">Sign out</button></form>
       </div>
     </div>
 

@@ -3,11 +3,16 @@
 Examples
   python scripts/depot_simulator.py csv --rows 40 --bad 5 --out sample_data/depot_A_batch.csv
   python scripts/depot_simulator.py burst --url http://<alb-dns-name> --count 250   (500 requests)
+  (burst signs in as operator1; it asks for the password, or reads it from LOGITRACK_PASSWORD)
 """
 import argparse
 import csv
+import getpass
+import http.cookiejar
 import json
+import os
 import random
+import sys
 import time
 import urllib.error
 import urllib.request
@@ -48,11 +53,15 @@ def make_csv(rows, bad, out, start_ref, depot, seed):
     print(f"Wrote {len(data)} rows ({min(bad, len(bad_rows))} deliberately bad) to {out}")
 
 
+# Keeps the session cookie from /api/login for the requests that follow
+OPENER = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+
+
 def _post(url, payload):
     req = urllib.request.Request(url, data=json.dumps(payload).encode(),
                                  headers={"Content-Type": "application/json"})
     try:
-        with urllib.request.urlopen(req, timeout=15) as r:
+        with OPENER.open(req, timeout=15) as r:
             return r.status, json.load(r)
     except urllib.error.HTTPError as e:
         return e.code, {}
@@ -60,9 +69,12 @@ def _post(url, payload):
         return "conn-error", {"error": str(e)}
 
 
-def burst(url, count, depot):
+def burst(url, count, depot, user, password):
     """Dispatch-period burst: create `count` shipments and dispatch each one (2 x count requests)."""
     url = url.rstrip("/")
+    code, body = _post(f"{url}/api/login", {"username": user, "password": password})
+    if code != 200:
+        sys.exit(f"Could not sign in as {user}: {code} {body.get('error', '')}")
     rng = random.Random()
     results, t0 = {}, time.time()
     for i in range(count):
@@ -77,7 +89,7 @@ def burst(url, count, depot):
         results[f"dispatch {code}"] = results.get(f"dispatch {code}", 0) + 1
     took = time.time() - t0
     print(f"{2 * count} requests in {took:.1f}s ({2 * count / took:.0f} req/s) -> {results}")
-    print("Codes: 201 recorded, 202 sent to SQS or queued for retry, 400/409 rejected")
+    print("Codes: 201 recorded, 202 sent to SQS or queued for retry, 400/409 rejected, 403 role not allowed")
 
 
 if __name__ == "__main__":
@@ -94,8 +106,10 @@ if __name__ == "__main__":
     b.add_argument("--url", default="http://127.0.0.1:5000")
     b.add_argument("--count", type=int, default=250, help="shipments; each sends 2 requests")
     b.add_argument("--depot", default="DEP-A")
+    b.add_argument("--user", default="operator1", help="needs the operator or admin role")
     a = p.parse_args()
     if a.cmd == "csv":
         make_csv(a.rows, a.bad, a.out, a.start_ref, a.depot, a.seed)
     else:
-        burst(a.url, a.count, a.depot)
+        burst(a.url, a.count, a.depot, a.user,
+              os.environ.get("LOGITRACK_PASSWORD") or getpass.getpass(f"Password for {a.user}: "))

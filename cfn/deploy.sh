@@ -82,6 +82,10 @@ echo "Done."
 if want 4 || want 5; then
   echo "App URL (allow ~5 min for first boot): $(output "$PROJECT-4" AppUrl 2>/dev/null || true)"
 fi
+if want 4; then
+  echo "Sign in as operator1, cs1 or admin1. To see the password:"
+  echo "  aws secretsmanager get-secret-value --region us-east-1 --query SecretString --output text --secret-id $(output "$PROJECT-2" AppLoginSecretArn)"
+fi
 want 5 && echo "Dashboard: $(output "$PROJECT-5" DashboardUrl)"
 if want 3; then
   echo "Import bucket: s3://$(output "$PROJECT-3" ImportsBucketName)/raw/  (upload a depot CSV here)"

@@ -51,6 +51,9 @@ def apply_message(msg):
     # CSV rows from the Lambda have no source -> "sqs"; UI/API updates (flow 4) -> "ui-sqs" / "api-sqs"
     source = f"{str(msg['source'])[:12]}-sqs" if msg.get("source") else SOURCE
 
+    # Audit log: the person who sent the update, or the depot file the row came from
+    who = str(msg.get("user") or (f"file:{msg['batch']}" if msg.get("batch") else "system"))
+
     if services.outage_enabled():
         raise services.SimulatedOutage("Database write failed (simulated outage)")
 
@@ -59,7 +62,7 @@ def apply_message(msg):
         if status not in ("CREATED", "DISPATCHED"):
             raise services.TransitionError(f"new shipment {ref} cannot start at {status}")
         created_at = event_time if status == "CREATED" else event_time - timedelta(minutes=1)
-        shipment = services.create_shipment(msg, event_time=created_at, source=source, ref=ref)
+        shipment = services.create_shipment(msg, event_time=created_at, source=source, ref=ref, who=who)
         if status == "CREATED":
             db.session.commit()
             return "recorded"
@@ -69,7 +72,7 @@ def apply_message(msg):
             return "duplicate"
         raise services.TransitionError(f"{ref} already exists")
 
-    _, created = services.record_milestone(shipment, status, depot, note, event_time, source=source)
+    _, created = services.record_milestone(shipment, status, depot, note, event_time, source=source, who=who)
     db.session.commit()
     return "recorded" if created else "duplicate"
 

@@ -26,7 +26,7 @@ To use Codespaces:
 
 1. On the repo page click **Code → Codespaces → Create codespace on main**.
 2. It installs everything, loads the demo data and starts the app.
-3. A browser tab opens with the UI. If it doesn't, open the **Ports** tab and click the globe icon next to port 5000.
+3. A browser tab opens with the UI. The demo password is shown in the terminal the first time. If it doesn't, open the **Ports** tab and click the globe icon next to port 5000.
 
 Personal GitHub accounts get a free monthly Codespaces allowance. Stop the codespace when you're done (Code → Codespaces → ⋯ → Stop).
 
@@ -43,7 +43,24 @@ Each running copy (your laptop, your codespace) has its **own** demo database, s
 | Delete | Allowed only while a shipment is still `CREATED`, so the audit trail is kept | **Delete** (restricted) |
 | Import `/import` | Upload a depot CSV. Rows are validated; bad rows are rejected with a reason | **CSV import + validation** |
 | Retry queue `/retry` | Failure injection switch, `retry_queue` table, worker replays with backoff, dead-letter after 5 attempts | **Controlled retry/recovery test** |
+| Sign in `/login` | One account per person, with the operator, cs or admin role (see **Sign-in and roles**) | **R19** |
+| Audit log `/audit` | Who created, changed or deleted what, with the values before and after. Admin only | **R8, R21** |
 | `/health` | Database check used by the ALB target group | HA demo |
+
+**Sign-in and roles** (stands in for Amazon Cognito, which the Learner Lab does not offer)
+
+| Role | Demo user | Can do |
+| --- | --- | --- |
+| `cs` | `cs1` | Look up shipments and their history |
+| `operator` | `operator1` | The above, plus create shipments, import batches, record milestones and run the retry worker |
+| `admin` | `admin1` | The above, plus edit and delete shipments, failure injection and the audit log |
+
+- `flask seed` creates the demo users. Their password is `DEMO_PASSWORD` if it is set. Otherwise seed makes one up and **shows it once**.
+- Forgot it, or want a user of your own? `flask --app run create-user <name> --role operator` creates a user, or resets an existing one.
+- Passwords are stored as salted hashes. A session ends after 8 hours.
+- Limits of the prototype: no MFA and no lockout after wrong passwords, and the lab build runs on HTTP, so the password is not encrypted on the way. Use the demo password only here.
+
+**Audit log.** Each entry is saved in the same transaction as the change, so there is never one without the other. Updates that go through SQS or the retry queue keep the name of the person who sent them, and rows from a depot file are logged as `file:<name>`. The app refuses to edit or delete entries.
 
 **Business rules**
 
@@ -51,30 +68,35 @@ Each running copy (your laptop, your codespace) has its **own** demo database, s
 - Every update has an idempotency key (`shipment_ref:status:event_time`). Replays and duplicate rows are stored once.
 - Locally, milestone updates are written straight to the database. On AWS (`SQS_QUEUE_URL` set), the UI and API check the update, send it to the SQS FIFO queue and return 202; the SQS worker writes it a moment later (flow 4). Set `MILESTONES_VIA_SQS=off` to turn this off.
 
-**JSON API**
+**JSON API** (sign in first; the session cookie is used for the calls after it)
 
 | Method | Path | Notes |
 | --- | --- | --- |
+| POST | `/api/login` | Body `{"username", "password"}`. Sets the session cookie, 401 if wrong |
 | GET | `/api/shipments?status=` | List shipments |
 | GET | `/api/shipments/<ref>` | Latest status + history |
-| POST | `/api/shipments` | Create a shipment |
-| POST | `/api/milestones` | Returns 201 recorded · 200 duplicate · 202 sent to SQS (on AWS) or queued for retry · 400/409 invalid |
+| POST | `/api/shipments` | Create a shipment. Operator or admin |
+| DELETE | `/api/shipments/<ref>` | Admin. Returns 204 deleted · 404 · 409 no longer `CREATED` |
+| POST | `/api/milestones` | Operator or admin. Returns 201 recorded · 200 duplicate · 202 sent to SQS (on AWS) or queued for retry · 400/409 invalid |
+
+Every call returns 401 when not signed in, and 403 when the role is not allowed.
 
 ## Run locally (no AWS, zero cost)
 
 ```bash
 python3 -m venv .venv && source .venv/bin/activate     # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
-flask --app run seed                                  # 60 synthetic shipments (SQLite in instance/)
+flask --app run seed                                  # demo users (shows their password) + 60 synthetic shipments
 flask --app run run --debug                           # http://127.0.0.1:5000
-pytest -v                                             # 18 functional tests (TC01–TC18)
+pytest -v                                             # functional tests (TC01–TC38)
 ```
 
 Try it:
 
-1. Import `sample_data/depot_A_batch.csv` on the Import page. It has 28 rows: 21 are accepted and 7 are deliberately bad.
-2. Open a shipment and record a milestone.
-3. On the Retry page:
+1. Sign in as `admin1` with the password that `seed` showed.
+2. Import `sample_data/depot_A_batch.csv` on the Import page. It has 28 rows: 21 are accepted and 7 are deliberately bad.
+3. Open a shipment and record a milestone, then open **Audit log**.
+4. On the Retry page:
     - turn the outage ON
     - record a milestone (it gets queued)
     - turn the outage OFF
@@ -84,7 +106,7 @@ Generate more test data, or a dispatch-period burst:
 
 ```bash
 python scripts/depot_simulator.py csv --rows 40 --bad 7 --out depot_B_batch.csv --depot DEP-B --start-ref 700
-python scripts/depot_simulator.py burst --url http://127.0.0.1:5000 --count 250    # 500 requests
+python scripts/depot_simulator.py burst --url http://127.0.0.1:5000 --count 250    # 500 requests, asks for the operator1 password
 ```
 
 Run the retry worker from the command line (on EC2 it runs from cron every minute):
@@ -111,7 +133,7 @@ flask --app run migrate-legacy        # migrate and reconcile the synthetic lega
     - Amazon Linux 2023, t3.micro, 8 GB **gp2** root volume (change it from the default gp3: the Learner Lab allows gp2 only)
     - instance profile **LabRole**
     - security group `sg-app`
-    - user data: `deploy/user-data.sh`, after setting `DATABASE_URL` and the bucket name
+    - user data: `deploy/user-data.sh`, after setting `DATABASE_URL`, `DEMO_PASSWORD` and the bucket name
 4. Put the instances behind the ALB (health check path `/health`) and an Auto Scaling group (min 2, max 3).
 
 **Before you leave:** stop or delete everything after each session. The team doc has the full cleanup checklist.
@@ -125,7 +147,7 @@ sample_data/    depot_A_batch.csv with deliberate bad rows, legacy/ (synthetic e
 sql/            schema.sql (MySQL 8.4 reference DDL)
 deploy/         user-data.sh for EC2 (manual build)
 cfn/            CloudFormation stacks 0-5, stretch stack 6 + deploy.sh / delete.sh (Learner Lab build)
-tests/          pytest functional tests TC01-TC23 (SQS flows use a fake queue)
+tests/          pytest functional tests TC01-TC38 (SQS flows use a fake queue)
 docs/           A1/, A2/ (final reports + figures), A3/ (lab notes, test evidence, cost log),
                 diagrams/ (team draw.io masters), screenshots/, TEAM_PLAN.md, fact_check_A1_A2.md
 .devcontainer/  GitHub Codespaces setup

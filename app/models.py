@@ -1,10 +1,13 @@
 from datetime import datetime, timezone
 
 from flask_sqlalchemy import SQLAlchemy
+from sqlalchemy import event
 
 db = SQLAlchemy()
 
 STATUSES = ["CREATED", "DISPATCHED", "IN_TRANSIT", "ARRIVED", "DELIVERED"]
+
+ROLES = ["operator", "cs", "admin"]
 
 # Allowed status transitions (a shipment can arrive at a depot and be dispatched onward).
 TRANSITIONS = {
@@ -118,6 +121,34 @@ class RetryItem(db.Model):
     last_error = db.Column(db.String(255))
     next_attempt_at = db.Column(db.DateTime, nullable=False, default=utcnow)
     created_at = db.Column(db.DateTime, nullable=False, default=utcnow)
+
+
+class User(db.Model):
+    """One account per person (R19). Passwords are stored only as a salted hash."""
+    __tablename__ = "users"
+    id = db.Column(db.Integer, primary_key=True)
+    username = db.Column(db.String(60), unique=True, nullable=False)
+    password_hash = db.Column(db.String(255), nullable=False)
+    role = db.Column(db.String(10), nullable=False)  # operator | cs | admin
+    created_at = db.Column(db.DateTime, nullable=False, default=utcnow)
+
+
+class AuditLog(db.Model):
+    """Who changed what, and when (R21). Rows are only ever added."""
+    __tablename__ = "audit_log"
+    id = db.Column(db.Integer, primary_key=True)
+    at = db.Column(db.DateTime, nullable=False, default=utcnow, index=True)
+    who = db.Column(db.String(60), nullable=False)     # username, "file:<name>" for depot files, or "system"
+    action = db.Column(db.String(30), nullable=False)  # create | update | delete | milestone | import | setting
+    entity = db.Column(db.String(60), nullable=False, index=True)  # shipment_ref, batch:<id> or a setting
+    before_data = db.Column(db.JSON(none_as_null=True))
+    after_data = db.Column(db.JSON(none_as_null=True))
+
+
+@event.listens_for(AuditLog, "before_update")
+@event.listens_for(AuditLog, "before_delete")
+def _audit_is_append_only(mapper, connection, target):
+    raise RuntimeError("audit_log is append-only")
 
 
 class AppSetting(db.Model):

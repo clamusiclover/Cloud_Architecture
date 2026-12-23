@@ -4,18 +4,19 @@
 {% block content %}
 <div class="page-head">
   <div>
-    <h1>Hello, Operator! 👋</h1>
+    <h1>Hello, {{ user.username }}! 👋</h1>
     <p class="sub">Here's what's happening across the warehouse and depots this week.</p>
   </div>
-  <a class="btn btn-dark" href="{{ url_for('views.shipment_new') }}">{{ icon('plus') }} New shipment</a>
+  {% if can_write %}<a class="btn btn-dark" href="{{ url_for('views.shipment_new') }}">{{ icon('plus') }} New shipment</a>{% endif %}
 </div>
 
 <section class="grid dash-top">
   <div class="kpis">
     {% for k in kpis %}
-    <a class="card kpi {{ 'primary' if k.primary }}" href="{{ k.href }}">
+    {% set link = can_write or not k.get('writers_only') %}
+    <a class="card kpi {{ 'primary' if k.primary }}"{% if link %} href="{{ k.href }}"{% endif %}>
       <span class="label">{{ k.label }}</span>
-      <span class="arrow-btn">{{ icon('arrow') }}</span>
+      {% if link %}<span class="arrow-btn">{{ icon('arrow') }}</span>{% endif %}
       <span class="value">{{ '{:,}'.format(k.value) }} {{ delta(k.delta, k.get('bad_up', False)) }}</span>
       <span class="foot">Last 7 days vs previous 7</span>
     </a>
@@ -50,7 +51,7 @@
     <div class="num">{{ awaiting }}<small>shipments</small></div>
     <p>{{ awaiting }} shipments <span class="warn">are awaiting</span> dispatch.</p>
   </a>
-  <a class="card big-stat" href="{{ url_for('views.retry_page') }}">
+  <a class="card big-stat"{% if can_write %} href="{{ url_for('views.retry_page') }}"{% endif %}>
     <svg class="waves" viewBox="0 0 200 200" aria-hidden="true">
       {% for i in range(14) %}<path d="M{{ 20 + i*6 }} 0 C {{ 120 + i*4 }} 60, {{ 30 + i*5 }} 120, {{ 160 + i*2 }} 200" stroke="#7f8cff" stroke-width=".7" fill="none"/>{% endfor %}
     </svg>

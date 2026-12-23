@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% block title %}Audit log{% endblock %}
+{% macro values(data) -%}
+{% if data %}{% for k, v in data.items() %}<div><span class="muted">{{ k }}</span> {{ '—' if v is none else v }}</div>{% endfor %}{% else %}—{% endif %}
+{%- endmacro %}
+{% block content %}
+<div class="page-head"><div>
+  <h1>Audit log</h1>
+  <p class="sub">Who changed what, and when. Entries can be added but not edited or deleted.</p>
+</div></div>
+<form class="toolbar" method="get">
+  <label class="search" style="width:260px"><input name="entity" aria-label="Shipment number" placeholder="Shipment no., e.g. SHP-000001" value="{{ entity }}"></label>
+  <button class="btn btn-dark btn-sm" type="submit">Filter</button>
+  {% if entity %}<a class="link-btn" href="{{ url_for('views.audit_page') }}">Show all</a>{% endif %}
+  <span class="count"><b>{{ total }}</b> entries{% if total > items|length %}, newest {{ items|length }} shown{% endif %}</span>
+</form>
+<table class="table">
+  <thead><tr><th>Time (UTC)</th><th>Who</th><th>Action</th><th>On</th><th>Before</th><th>After</th></tr></thead>
+  <tbody>
+  {% for a in items %}
+    <tr>
+      <td>{{ a.at.strftime('%d.%m.%Y') }}<div class="muted">{{ a.at.strftime('%H:%M:%S') }}</div></td>
+      <td class="strong">{{ a.who }}</td>
+      <td>{{ a.action }}</td>
+      <td style="white-space:nowrap"><a href="{{ url_for('views.audit_page', entity=a.entity) }}">{{ a.entity }}</a></td>
+      <td>{{ values(a.before_data) }}</td>
+      <td>{{ values(a.after_data) }}</td>
+    </tr>
+  {% else %}
+    <tr><td colspan="6" class="empty">No entries yet.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endblock %}

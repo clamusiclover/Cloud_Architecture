@@ -6,9 +6,9 @@ import re
 from datetime import datetime, timedelta
 from decimal import Decimal, InvalidOperation
 
-from flask import current_app
+from flask import current_app, g, has_request_context
 
-from .models import (STATUSES, TRANSITIONS, AppSetting, ImportBatch, Milestone, RejectedRow,
+from .models import (STATUSES, TRANSITIONS, AppSetting, AuditLog, ImportBatch, Milestone, RejectedRow,
                      RetryItem, Shipment, db, utcnow)
 
 REF_RE = re.compile(r"^SHP-\d{6}$")
@@ -34,8 +34,29 @@ def outage_enabled():
 
 
 def set_outage(on):
+    before = AppSetting.get("simulate_outage", "off")
     AppSetting.set("simulate_outage", "on" if on else "off")
+    write_audit("setting", "simulate_outage", {"value": before}, {"value": "on" if on else "off"})
     db.session.commit()
+
+
+def current_user_name():
+    """The signed-in user, or "system" for background jobs."""
+    user = g.get("user") if has_request_context() else None
+    return user.username if user else "system"
+
+
+def write_audit(action, entity, before=None, after=None, who=None):
+    """Add an audit entry to the current transaction, so it is saved only if the change itself is."""
+    db.session.add(AuditLog(who=(who or current_user_name())[:60], action=action, entity=entity[:60],
+                            before_data=before, after_data=after))
+
+
+def audit_fields(shipment):
+    return {"customer_name": shipment.customer_name, "customer_phone": shipment.customer_phone,
+            "origin_depot": shipment.origin_depot, "destination": shipment.destination,
+            "category": shipment.category, "weight_kg": f"{shipment.weight_kg:.2f}",
+            "current_status": shipment.current_status}
 
 
 def parse_time(value):
@@ -89,7 +110,7 @@ def validate_shipment_fields(data, partial=False):
 
 
 # ---------------------------------------------------------------- CRUD
-def create_shipment(data, event_time=None, source="ui", ref=None):
+def create_shipment(data, event_time=None, source="ui", ref=None, who=None):
     clean = validate_shipment_fields(data)
     ref = ref or next_ref()
     if Shipment.query.filter_by(shipment_ref=ref).first():
@@ -102,23 +123,30 @@ def create_shipment(data, event_time=None, source="ui", ref=None):
         shipment_id=s.id, status="CREATED", depot=clean["origin_depot"], note="Shipment created",
         event_time=event_time, source=source, idempotency_key=idempotency_key(ref, "CREATED", event_time),
     ))
+    write_audit("create", ref, None, audit_fields(s), who)
     return s
 
 
 def update_shipment(shipment, data):
     clean = validate_shipment_fields(data, partial=True)
+    before = audit_fields(shipment)
     for k, v in clean.items():
         setattr(shipment, k, v)
+    after = audit_fields(shipment)
+    changed = [k for k in after if after[k] != before[k]]
+    if changed:
+        write_audit("update", shipment.shipment_ref, {k: before[k] for k in changed}, {k: after[k] for k in changed})
     return shipment
 
 
 def delete_shipment(shipment):
     if not shipment.can_delete:
         raise TransitionError("Only shipments still in CREATED status can be deleted")
+    write_audit("delete", shipment.shipment_ref, audit_fields(shipment))
     db.session.delete(shipment)
 
 
-def record_milestone(shipment, status, depot, note=None, event_time=None, source="ui"):
+def record_milestone(shipment, status, depot, note=None, event_time=None, source="ui", who=None):
     """Apply a status change. Idempotent: the same (ref, status, time) is only stored once.
 
     Returns (milestone, created_flag).
@@ -140,6 +168,8 @@ def record_milestone(shipment, status, depot, note=None, event_time=None, source
     m = Milestone(shipment_id=shipment.id, status=status, depot=depot, note=(note or None),
                   event_time=event_time, source=source, idempotency_key=key)
     db.session.add(m)
+    write_audit("milestone", shipment.shipment_ref, {"current_status": shipment.current_status},
+                {"current_status": status, "depot": depot, "event_time": event_time.isoformat()}, who)
     shipment.current_status = status
     shipment.updated_at = utcnow()
     return m, True
@@ -173,7 +203,8 @@ def send_milestone_to_queue(queue_url, shipment, status, depot, note, event_time
     if status not in TRANSITIONS[shipment.current_status]:
         raise TransitionError(f"Cannot move {shipment.shipment_ref} from {shipment.current_status} to {status}")
     body = {"shipment_ref": shipment.shipment_ref, "status": status, "depot": depot, "note": note or None,
-            "event_time": event_time.isoformat(timespec="seconds"), "idempotency_key": key, "source": source}
+            "event_time": event_time.isoformat(timespec="seconds"), "idempotency_key": key, "source": source,
+            "user": current_user_name()}  # the worker has no login, so the audit log needs the name
     sqs_client().send_message(QueueUrl=queue_url, MessageBody=json.dumps(body),
                               MessageGroupId=shipment.shipment_ref, MessageDeduplicationId=key)
     return "sent"
@@ -205,7 +236,8 @@ def submit_milestone(ref, status, depot, note=None, event_time=None, source="ui"
     except SimulatedOutage as exc:
         db.session.rollback()
         enqueue_retry({"shipment_ref": ref, "status": status, "depot": depot, "note": note,
-                       "event_time": event_time.isoformat(timespec="seconds"), "source": source}, str(exc))
+                       "event_time": event_time.isoformat(timespec="seconds"), "source": source,
+                       "user": current_user_name()}, str(exc))
         return "queued"
 
 
@@ -230,7 +262,8 @@ def run_retry_worker(limit=50):
             if not shipment:
                 raise ValidationError("shipment no longer exists")
             record_milestone(shipment, p["status"], p["depot"], p.get("note"),
-                             datetime.fromisoformat(p["event_time"]), source="retry")
+                             datetime.fromisoformat(p["event_time"]), source="retry",
+                             who=p.get("user") or "system")
             item.state, item.last_error = "DONE", None
             stats["done"] += 1
         except (SimulatedOutage, ValidationError, TransitionError) as exc:
@@ -308,5 +341,7 @@ def import_csv(file_bytes, filename, depot):
         except (ValidationError, TransitionError, SimulatedOutage) as exc:
             batch.rejected += 1
             db.session.add(RejectedRow(batch_id=batch.id, row_number=i, raw=raw[:2000], reason=str(exc)[:255]))
+    write_audit("import", f"batch:{batch.id}", None,
+                {"filename": filename, "depot": depot, "accepted": batch.accepted, "rejected": batch.rejected})
     db.session.commit()
     return batch

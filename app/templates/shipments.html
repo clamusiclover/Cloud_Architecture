@@ -43,7 +43,7 @@
       {% for v, l in [('updated', 'Sort: last update'), ('ref', 'Sort: shipment no.'), ('customer', 'Sort: customer'), ('weight', 'Sort: weight')] %}
       <option value="{{ v }}" {{ 'selected' if args.get('sort', 'updated') == v }}>{{ l }}</option>{% endfor %}
     </select>
-    <a class="btn btn-dark" href="{{ url_for('views.shipment_new') }}">{{ icon('plus') }} Add shipment</a>
+    {% if can_write %}<a class="btn btn-dark" href="{{ url_for('views.shipment_new') }}">{{ icon('plus') }} Add shipment</a>{% endif %}
   </div>
 </form>
 
@@ -81,9 +81,9 @@
         <details class="menu"><summary aria-label="Actions">···</summary>
           <div class="items">
             <a href="{{ url_for('views.shipment_detail', ref=s.shipment_ref) }}">View history</a>
-            {% if s.next_statuses %}<a href="{{ url_for('views.shipment_detail', ref=s.shipment_ref) }}#record">Record milestone</a>{% endif %}
-            <a href="{{ url_for('views.shipment_edit', ref=s.shipment_ref) }}">Edit details</a>
-            {% if s.can_delete %}
+            {% if can_write and s.next_statuses %}<a href="{{ url_for('views.shipment_detail', ref=s.shipment_ref) }}#record">Record milestone</a>{% endif %}
+            {% if is_admin %}<a href="{{ url_for('views.shipment_edit', ref=s.shipment_ref) }}">Edit details</a>{% endif %}
+            {% if is_admin and s.can_delete %}
             <form method="post" action="{{ url_for('views.shipment_delete', ref=s.shipment_ref) }}" onsubmit="return confirm('Delete {{ s.shipment_ref }}?')">
               <button class="danger" type="submit">Delete</button></form>{% endif %}
           </div>

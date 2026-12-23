@@ -2,7 +2,8 @@ import time
 
 import click
 
-from . import services
+from . import auth, services
+from .models import ROLES
 
 
 def register(app):
@@ -29,9 +30,22 @@ def register(app):
     @app.cli.command("seed")
     @click.option("--shipments", default=60, show_default=True)
     def seed(shipments):
-        """Load synthetic demo data (only if the database is empty)."""
+        """Create the demo users and load synthetic data (only what is missing)."""
+        click.echo(auth.seed_users())
         from scripts.seed import seed_database
         click.echo(seed_database(shipments))
+
+    @app.cli.command("create-user")
+    @click.argument("username")
+    @click.option("--role", type=click.Choice(ROLES), required=True)
+    @click.password_option()
+    def create_user(username, role, password):
+        """Add a user, or give an existing user a new role and password."""
+        try:
+            user = auth.save_user(username, role, password)
+        except ValueError as exc:
+            raise click.ClickException(str(exc))
+        click.echo(f"Saved {user.username} ({user.role})")
 
     @app.cli.command("migrate-legacy")
     @click.option("--archive-bucket", help="Also copy the legacy files to this S3 bucket and check them.")

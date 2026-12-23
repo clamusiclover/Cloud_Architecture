@@ -6,7 +6,9 @@ set -euxo pipefail
 
 APP_BUCKET="logistics-poc-imports"          # bucket holding app/logistics-tracker.zip
 DATABASE_URL="mysql+pymysql://admin:CHANGE_ME@CHANGE_ME.rds.amazonaws.com:3306/logistics"
-SECRET_KEY="$(openssl rand -hex 24)"
+DEMO_PASSWORD="CHANGE_ME"                   # first password of operator1, cs1 and admin1 (8+ characters)
+# Signs the login cookies. Derived from DATABASE_URL so that every instance behind the ALB has the same key.
+SECRET_KEY="$(printf 'logitrack-session:%s' "$DATABASE_URL" | sha256sum | cut -d' ' -f1)"
 
 dnf install -y python3 python3-pip unzip cronie
 systemctl enable --now crond
@@ -22,8 +24,8 @@ DATABASE_URL=${DATABASE_URL}
 SECRET_KEY=${SECRET_KEY}
 ENV
 
-# Seed synthetic data once (skips automatically if the database already has data)
-.venv/bin/flask --app run seed || true
+# Create the demo users and seed synthetic data once (skips what already exists)
+DEMO_PASSWORD="$DEMO_PASSWORD" .venv/bin/flask --app run seed || true
 
 cat > /etc/systemd/system/logitrack.service <<'UNIT'
 [Unit]

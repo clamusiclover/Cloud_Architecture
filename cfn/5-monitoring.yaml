@@ -117,6 +117,24 @@ Resources:
       TreatMissingData: notBreaching
       AlarmActions: [!ImportValue { "Fn::Sub": "${ProjectName}-AlertsTopicArn" }]
 
+  QueueAgeAlarm:                        # A2 Table 20 (R12)
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "${ProjectName}-queue-age"
+      AlarmDescription: A status update has waited more than 120 seconds in the queue (R12 target is 2 minutes).
+      Namespace: AWS/SQS
+      MetricName: ApproximateAgeOfOldestMessage
+      Dimensions:
+        - { Name: QueueName, Value: !ImportValue { "Fn::Sub": "${ProjectName}-StatusQueueName" } }
+      Statistic: Maximum
+      Period: 60
+      EvaluationPeriods: 1
+      Threshold: 120
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!ImportValue { "Fn::Sub": "${ProjectName}-AlertsTopicArn" }]
+      OKActions: [!ImportValue { "Fn::Sub": "${ProjectName}-AlertsTopicArn" }]
+
   ValidatorErrorsAlarm:
     Type: AWS::CloudWatch::Alarm
     Properties:
@@ -158,12 +176,14 @@ Resources:
                     ["AWS/ApplicationELB", "HealthyHostCount", "TargetGroup", "${Tg}", "LoadBalancer", "${Alb}", {"stat": "Minimum", "yAxis": "right"}]
                   ]}},
                 {"type": "metric", "x": 0, "y": 6, "width": 12, "height": 6, "properties": {
-                  "title": "SQS status-updates queue depth vs DLQ", "region": "${AWS::Region}", "stat": "Maximum", "period": 60,
+                  "title": "SQS status-updates queue depth vs DLQ, and age of the oldest update (s)", "region": "${AWS::Region}", "stat": "Maximum", "period": 60,
                   "metrics": [
                     ["AWS/SQS", "ApproximateNumberOfMessagesVisible", "QueueName", "${Queue}"],
                     ["AWS/SQS", "ApproximateNumberOfMessagesVisible", "QueueName", "${Dlq}"],
-                    ["AWS/SQS", "NumberOfMessagesSent", "QueueName", "${Queue}", {"stat": "Sum"}]
-                  ]}},
+                    ["AWS/SQS", "NumberOfMessagesSent", "QueueName", "${Queue}", {"stat": "Sum"}],
+                    ["AWS/SQS", "ApproximateAgeOfOldestMessage", "QueueName", "${Queue}", {"yAxis": "right"}]
+                  ],
+                  "annotations": {"horizontal": [{"label": "Alarm at 120 s", "value": 120, "yAxis": "right"}]}}},
                 {"type": "metric", "x": 12, "y": 6, "width": 12, "height": 6, "properties": {
                   "title": "CSV validator Lambda", "region": "${AWS::Region}", "stat": "Sum", "period": 300,
                   "metrics": [

@@ -15,6 +15,13 @@
 
 ## Lab tests
 
+**Sign in first.** `cfn/deploy.sh` prints the command that shows the demo password. Use `operator1` for L01, L04 and L05, `cs1` for L06, and `admin1` for L08 (failure injection) and L18. For API calls, sign in once and reuse the cookie:
+
+```bash
+curl -c jar -H 'Content-Type: application/json' -d '{"username":"operator1","password":"<password>"}' http://<alb-dns-name>/api/login
+curl -b jar http://<alb-dns-name>/api/shipments/SHP-000500
+```
+
 | ID | Requirement | Steps | Expected | Actual | Result | Screenshot |
 | --- | --- | --- | --- | --- | --- | --- |
 | L01 | R8 | Create a shipment in the web app | It appears with status CREATED and one history row | | | |
@@ -32,6 +39,10 @@
 | L13 | R27 | Run the migration demo (below) | 40 shipments and 109 history rows loaded, 5 rows reported, 7 checks pass, S3 checksums match | | | |
 | L14 | R24 | Start an on-demand backup (`cfn/README.md`) | Job completes and a recovery point exists | | | |
 | L15 | R26 | Delete the stacks and deploy them again | Working again in under 1 hour | | | |
+| L16 | R19 | Open the app signed out, then sign in as `cs1` and open `/import` | Signed out goes to the sign-in page; `cs1` gets 403 | | | |
+| L17 | R19 | Sign in and refresh the shipment list 20 times | Stays signed in, although the load balancer uses both servers | | | |
+| L18 | R8, R21 | As `operator1` record a milestone, as `admin1` edit the same shipment, then open its audit log | Each change shows the right person, the time and the values before and after | | | |
+| L19 | R9, R12 | During L09, keep the workers stopped for more than 3 minutes | The `queue-age` alarm emails when the oldest update has waited over 120 seconds, and again when it clears | | | |
 
 **Migration demo (L13).** It stands in for AWS DMS and DataSync, which are design-only. It checks file checksums, cleanses and maps the old records, loads them in one transaction, compares the result with the source, and rolls back if any check fails. On one EC2 instance:
 
@@ -48,7 +59,7 @@ Write two or three sentences after the lab session: what passed, what failed and
 
 ## Local tests (not lab evidence)
 
-Run with `pytest` on 20 December 2026 with a fake queue: **23 of 23 passed** on SQLite, and again on a local MySQL 8.4.3 server set to UTC. This does not replace the lab tests on RDS.
+Run with `pytest` on 23 December 2026 with a fake queue: **41 of 41 passed** (TC01 to TC38; TC26 runs 4 times) on SQLite, and again on a local MySQL 8.0.23 server set to UTC. TC01 to TC23 also passed on MySQL 8.4.3 on 20 December. This does not replace the lab tests on RDS.
 
 | Tests | What they cover |
 | --- | --- |
@@ -58,3 +69,7 @@ Run with `pytest` on 20 December 2026 with a fake queue: **23 of 23 passed** on 
 | TC09, TC10 | Web pages and forms |
 | TC11 to TC18 | SQS worker, dead-letter handling, outage recovery, updates through the queue |
 | TC19 to TC23 | Migration: load and reconcile, safe re-run, changed file refused, rollback, S3 copy |
+| TC24 to TC29 | Sign-in: every page and API call needs it, wrong passwords, safe redirect, hashed passwords, same session on two servers, demo users |
+| TC30, TC31 | Roles: what cs, operator and admin can do, and what their pages show |
+| TC32 to TC37 | Audit log: who, before and after, names kept through the queue and retries, append-only |
+| TC38 | Queue-age alarm and shared login key in the templates |

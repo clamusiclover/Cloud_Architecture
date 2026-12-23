@@ -1,7 +1,7 @@
 import pytest
 
 from app import create_app
-from app.models import db
+from app.models import User, db
 
 
 @pytest.fixture()
@@ -14,5 +14,19 @@ def app(tmp_path):
 
 
 @pytest.fixture()
-def client(app):
-    return app.test_client()
+def login_as(app):
+    """login_as("cs") returns a client signed in as a user with that role (named <role>-user)."""
+    def make(role):
+        user = User(username=f"{role}-user", role=role, password_hash="unused")
+        db.session.add(user)
+        db.session.commit()
+        client = app.test_client()
+        with client.session_transaction() as s:
+            s["uid"] = user.id
+        return client
+    return make
+
+
+@pytest.fixture()
+def client(login_as):
+    return login_as("admin")

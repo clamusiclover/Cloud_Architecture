@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block title %}Not allowed{% endblock %}
+{% block content %}
+<div class="page-head"><div>
+  <h1>Your role can't do this</h1>
+  <p class="sub">You are signed in as {{ ROLE_LABELS[user.role]|lower }}. This needs: {% for r in allowed %}{{ ROLE_LABELS[r]|lower }}{{ ' or ' if not loop.last }}{% endfor %}.</p>
+</div></div>
+<a class="btn btn-light" href="{{ url_for('views.shipments') }}">Back to shipments</a>
+{% endblock %}

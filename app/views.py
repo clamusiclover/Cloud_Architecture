@@ -8,7 +8,8 @@ from flask import (Blueprint, Response, abort, current_app, flash, redirect, ren
 from sqlalchemy import func, or_
 
 from . import services
-from .models import (STATUSES, ImportBatch, Milestone, RejectedRow, RetryItem, Shipment, db,
+from .auth import roles
+from .models import (STATUSES, AuditLog, ImportBatch, Milestone, RejectedRow, RetryItem, Shipment, db,
                      utcnow)
 
 bp = Blueprint("views", __name__)
@@ -78,7 +79,7 @@ def dashboard():
          "href": url_for("views.shipments", status="IN_TRANSIT")},
         {"label": "Delivered", "value": by_status.get("DELIVERED", 0), "delta": pct_change(deliv_cur, deliv_prev),
          "href": url_for("views.shipments", status="DELIVERED")},
-        {"label": "Rejected rows", "value": rej_cur, "delta": pct_change(rej_cur, rej_prev), "bad_up": True,
+        {"label": "Rejected rows", "value": rej_cur, "delta": pct_change(rej_cur, rej_prev), "bad_up": True, "writers_only": True,
          "href": url_for("views.import_page")},
     ]
 
@@ -186,6 +187,7 @@ def export_csv():
 
 # ------------------------------------------------------------------ create / edit / delete
 @bp.route("/shipments/new", methods=["GET", "POST"])
+@roles("operator", "admin")
 def shipment_new():
     form = request.form if request.method == "POST" else {}
     if request.method == "POST":
@@ -201,6 +203,7 @@ def shipment_new():
 
 
 @bp.route("/shipments/<ref>/edit", methods=["GET", "POST"])
+@roles("admin")
 def shipment_edit(ref):
     s = get_shipment_or_404(ref)
     if request.method == "POST":
@@ -220,6 +223,7 @@ def shipment_edit(ref):
 
 
 @bp.route("/shipments/<ref>/delete", methods=["POST"])
+@roles("admin")
 def shipment_delete(ref):
     s = get_shipment_or_404(ref)
     try:
@@ -240,6 +244,7 @@ def shipment_detail(ref):
 
 
 @bp.route("/shipments/<ref>/milestones", methods=["POST"])
+@roles("operator", "admin")
 def milestone_add(ref):
     get_shipment_or_404(ref)
     try:
@@ -260,6 +265,7 @@ def milestone_add(ref):
 
 # ------------------------------------------------------------------ CSV import
 @bp.route("/import", methods=["GET", "POST"])
+@roles("operator", "admin")
 def import_page():
     if request.method == "POST":
         f = request.files.get("file")
@@ -284,6 +290,7 @@ def import_page():
 
 # ------------------------------------------------------------------ retry queue
 @bp.route("/retry")
+@roles("operator", "admin")
 def retry_page():
     items = RetryItem.query.order_by(RetryItem.created_at.desc()).limit(50).all()
     counts = dict(db.session.query(RetryItem.state, func.count()).group_by(RetryItem.state).all())
@@ -292,6 +299,7 @@ def retry_page():
 
 
 @bp.route("/retry/run", methods=["POST"])
+@roles("operator", "admin")
 def retry_run():
     # Manual run ignores the backoff wait so the demo is immediate.
     RetryItem.query.filter_by(state="PENDING").update({"next_attempt_at": utcnow()})
@@ -302,9 +310,22 @@ def retry_run():
 
 
 @bp.route("/retry/outage", methods=["POST"])
+@roles("admin")
 def retry_outage():
     on = request.form.get("on") == "1"
     services.set_outage(on)
     flash("Simulated outage ON - new milestone writes will fail and be queued." if on
           else "Simulated outage OFF - writes go straight to the database.", "warn" if on else "ok")
     return redirect(request.referrer or url_for("views.retry_page"))
+
+
+# ------------------------------------------------------------------ audit log
+@bp.route("/audit")
+@roles("admin")
+def audit_page():
+    entity = request.args.get("entity", "").strip()
+    q = AuditLog.query
+    if entity:
+        q = q.filter_by(entity=entity)
+    return render_template("audit.html", entity=entity, total=q.count(),
+                           items=q.order_by(AuditLog.id.desc()).limit(100).all())

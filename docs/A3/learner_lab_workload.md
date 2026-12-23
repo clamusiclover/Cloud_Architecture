@@ -23,7 +23,7 @@ Status key: **In cfn** = in the CloudFormation templates (`cfn/0-kms.yaml` to `c
 | CSV validator | Lambda, per request | 1 | us-east-1 | (in S3 row) | M3 | In cfn (stack 3) |
 | status-updates queue + DLQ | SQS FIFO, maxReceiveCount 5 | 2 | us-east-1 | (in S3 row) | M3 | In cfn (stack 3) |
 | Email alerts | SNS topic + email subscription | 1 | us-east-1 | (in S3 row) | M3 | In cfn (stack 3) |
-| Dashboard, 5 alarms, 7-day log groups | CloudWatch | 1 + 5 | us-east-1 | 0.0048 | M3 | In cfn (stacks 3, 5) |
+| Dashboard, 6 alarms, 7-day log groups | CloudWatch | 1 + 6 | us-east-1 | 0.0049 | M3 | In cfn (stacks 3, 5) |
 | Audit trail | CloudTrail, management events to S3 only (first trail free) | 1 | us-east-1 | 0.0000 | M3 | In cfn (stack 3) |
 | Infrastructure as code | CloudFormation stacks 0–5 (+ stack 6 with STRETCH=true), deploy.sh / delete.sh | 6 (+1) | us-east-1 (+ us-west-2) | 0.0000 | M3 | In cfn |
 | **Core subtotal** | | | | **≈ 0.100** | | |
@@ -36,7 +36,8 @@ Status key: **In cfn** = in the CloudFormation templates (`cfn/0-kms.yaml` to `c
 | Customer-managed key for S3, RDS, SQS | KMS CMK, $1/month | 1 | us-east-1 | 0.0014 | M1 | In cfn (stack 0, kept between sessions) |
 | DB master password, read by EC2 through LabRole | Secrets Manager, $0.40/month | 1 | us-east-1 | 0.0006 | M2 | In cfn (stack 2, read in stack 4) |
 | Daily RDS backup plan + vault | AWS Backup, about 1 GB used, $0.095/GB-month | 1 | us-east-1 | 0.0005 | M3 | In cfn (stack 5) |
-| **NEW subtotal** | | | | **≈ 0.013** | | |
+| First password of the app's demo users | Secrets Manager, $0.40/month | 1 | us-east-1 | 0.0005 | M2 | In cfn (stack 2, read in stack 4) |
+| **NEW subtotal** | | | | **≈ 0.014** | | |
 
 ### STRETCH (optional)
 
@@ -55,8 +56,8 @@ The Learner Lab build has no Site-to-Site VPN: the simulated-depot VPN was dropp
 | Scenario | ~$/hour | ~$/day (24 h) | Hours that $50 buys |
 | --- | --- | --- | --- |
 | Core only | 0.100 | 2.39 | ≈ 500 |
-| Core + NEW | 0.113 | 2.71 | ≈ 440 |
-| Core + NEW + STRETCH (everything running) | **0.135** | 3.23 | ≈ 370 |
+| Core + NEW | 0.114 | 2.73 | ≈ 440 |
+| Core + NEW + STRETCH (everything running) | **0.136** | 3.25 | ≈ 370 |
 | Load-test peak: ASG at 3 instances | +0.017 on top | | |
 | **Left up after the session ends** (EC2 stopped; ALB, both RDS instances, WAF and keys still billing) | **≈ 0.096** | **2.30** | ≈ 520 |
 

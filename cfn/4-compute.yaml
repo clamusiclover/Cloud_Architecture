@@ -116,21 +116,27 @@ Resources:
                 DB_USER=$(printf '%s' "$SECRET_JSON" | python3 -c 'import json,sys; print(json.load(sys.stdin)["username"])')
                 DB_PASS=$(printf '%s' "$SECRET_JSON" | python3 -c 'import json,sys; print(json.load(sys.stdin)["password"])')
                 unset SECRET_JSON
+                DEMO_PASS=$(aws secretsmanager get-secret-value --region ${AWS::Region} \
+                  --secret-id "${AppLoginSecretArn}" --query SecretString --output text)
+                # Signs the login cookies. It must be the same on every instance, because the ALB
+                # sends a user's requests to any of them, so it is derived from the shared DB password.
+                SESSION_KEY=$(printf 'logitrack-session:%s' "$DB_PASS" | sha256sum | cut -d' ' -f1)
 
                 cat > .env <<ENV
                 DATABASE_URL=mysql+pymysql://$DB_USER:$DB_PASS@${DbHost}:3306/logistics
-                SECRET_KEY=$(openssl rand -hex 24)
+                SECRET_KEY=$SESSION_KEY
                 SQS_QUEUE_URL=${QueueUrl}
                 IMPORT_BUCKET=${Bucket}
                 AWS_DEFAULT_REGION=${AWS::Region}
                 ENV
                 chmod 600 .env
-                unset DB_PASS
-                set -x
+                unset DB_PASS SESSION_KEY
 
-                # Seed synthetic data once (skips if the database already has data; the
-                # second instance may lose the race, which is harmless)
-                .venv/bin/flask --app run seed || true
+                # Create the demo users and seed synthetic data once (skips what already
+                # exists; the second instance may lose the race, which is harmless)
+                DEMO_PASSWORD="$DEMO_PASS" .venv/bin/flask --app run seed || true
+                unset DEMO_PASS
+                set -x
 
                 cat > /etc/systemd/system/logitrack.service <<'UNIT'
                 [Unit]
@@ -185,6 +191,7 @@ Resources:
                 QueueUrl: !ImportValue { "Fn::Sub": "${ProjectName}-StatusQueueUrl" }
                 DbHost: !ImportValue { "Fn::Sub": "${ProjectName}-DbEndpoint" }
                 DbSecretArn: !ImportValue { "Fn::Sub": "${ProjectName}-DbSecretArn" }
+                AppLoginSecretArn: !ImportValue { "Fn::Sub": "${ProjectName}-AppLoginSecretArn" }
 
   TargetGroup:
     Type: AWS::ElasticLoadBalancingV2::TargetGroup

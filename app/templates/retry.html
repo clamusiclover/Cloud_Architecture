@@ -18,10 +18,10 @@
   <div class="scard c-orange"><div class="band">Failed (dead letter)</div><div class="body"><span class="n">{{ counts.get('FAILED', 0) }}</span><span class="meta">after {{ max_attempts }} attempts or invalid</span></div></div>
   <div class="card switch-row" style="border-radius:18px">
     <div><b>Failure injection</b><div class="help">Simulate a database outage for the recovery demo.</div></div>
-    <form method="post" action="{{ url_for('views.retry_outage') }}">
+    {% if is_admin %}<form method="post" action="{{ url_for('views.retry_outage') }}">
       <input type="hidden" name="on" value="{{ '0' if outage else '1' }}">
       <button class="btn btn-sm {{ 'btn-danger' if outage else 'btn-primary' }}" type="submit">{{ 'Turn OFF' if outage else 'Turn ON' }}</button>
-    </form>
+    </form>{% else %}<span class="help">Administrator only</span>{% endif %}
   </div>
 </section>
 

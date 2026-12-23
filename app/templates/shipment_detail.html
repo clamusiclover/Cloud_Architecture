@@ -7,13 +7,16 @@
     <p class="sub"><a href="{{ url_for('views.shipments') }}">Shipments</a> / {{ s.shipment_ref }}</p>
     <h1 style="display:flex;align-items:center;gap:14px">{{ s.shipment_ref }} {{ status_pill(s.current_status) }}</h1>
   </div>
+  {% if is_admin %}
   <div style="display:flex;gap:10px">
+    <a class="btn btn-light" href="{{ url_for('views.audit_page', entity=s.shipment_ref) }}">{{ icon('shield') }} Audit log</a>
     <a class="btn btn-light" href="{{ url_for('views.shipment_edit', ref=s.shipment_ref) }}">{{ icon('edit') }} Edit</a>
     {% if s.can_delete %}
     <form method="post" action="{{ url_for('views.shipment_delete', ref=s.shipment_ref) }}" onsubmit="return confirm('Delete {{ s.shipment_ref }}? This cannot be undone.')">
       <button class="btn btn-danger" type="submit">{{ icon('trash') }} Delete</button></form>
     {% endif %}
   </div>
+  {% endif %}
 </div>
 
 <section class="grid detail">
@@ -49,6 +52,7 @@
   </div>
 
   <div class="grid" style="gap:18px">
+    {% if can_write %}
     <div class="card" id="record">
       <div class="card-head"><h2>Record milestone</h2></div>
       {% if s.next_statuses %}
@@ -72,12 +76,13 @@
         <p class="sub">Delivered – no further milestones.</p>
       {% endif %}
     </div>
+    {% endif %}
 
     {% if pending %}
     <div class="card">
       <div class="card-head"><h2>Waiting in retry queue</h2></div>
       {% for r in pending %}<p style="margin:0 0 8px">{{ r.payload.status }} at {{ r.payload.depot }} · attempt {{ r.attempts }}</p>{% endfor %}
-      <a class="link-btn" href="{{ url_for('views.retry_page') }}">Open retry queue →</a>
+      {% if can_write %}<a class="link-btn" href="{{ url_for('views.retry_page') }}">Open retry queue →</a>{% endif %}
     </div>
     {% endif %}
 
