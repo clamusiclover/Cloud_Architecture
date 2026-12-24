@@ -1,6 +1,6 @@
 # A3 test cases and evidence
 
-**Status: no lab test has been run yet.** Fill in "Actual", "Result" and "Screenshot" during the lab session. Name screenshots `A3_<member>_<topic>_<nn>.png`.
+**Status: 14 of 24 lab tests passed on 25 December 2026.** Still to run: L09, L10, L11, L13, L14, L15, L19, L20, L23 and L24. Times are Malaysian time. The screenshots still have to be added. Fill in "Actual", "Result" and "Screenshot" during the lab session. Name screenshots `A3_<member>_<topic>_<nn>.png`.
 
 ## What the brief asks for
 
@@ -24,28 +24,28 @@ curl -b jar http://<alb-dns-name>/api/shipments/SHP-000500
 
 | ID | Requirement | Steps | Expected | Actual | Result | Screenshot |
 | --- | --- | --- | --- | --- | --- | --- |
-| L01 | R8 | Create a shipment in the web app | It appears with status CREATED and one history row | | | |
-| L02 | R1, R2, R7 | Upload `sample_data/depot_A_batch.csv` to `raw/` | 28 rows: 22 queued, 6 in the `rejected/` report with a reason each, 21 written to the database | | | |
-| L03 | R3 | Upload the same file again after 10 minutes | No new history rows | | | |
-| L04 | R4, R12 | Record a valid milestone in the web app | It appears in the history within 2 minutes, source `ui-sqs` | | | |
-| L05 | R4 | Send an invalid transition to `POST /api/milestones` | 409, nothing saved | | | |
-| L06 | R5 | Look up SHP-000500 twenty times and time each request | DISPATCHED with 2 history rows; 95% of requests within 2 seconds | | | |
-| L07 | R6, R9 | Wait for row 28 of the sample to fail | Dead-letter queue shows 1 message; alarm email arrives within 5 minutes | | | |
-| L08 | R6, R15 | Turn failure injection on, record a milestone, turn it off within 4 minutes | 202 at once; the update appears later without re-entering it | | | |
+| L01 | R8 | Create a shipment in the web app | It appears with status CREATED and one history row | `SHP-000512` and `SHP-000513` were created. Each showed Created with one history row. | Pass | |
+| L02 | R1, R2, R7 | Upload `sample_data/depot_A_batch.csv` to `raw/` | 28 rows: 22 queued, 6 in the `rejected/` report with a reason each, 21 written to the database | Uploaded at 02:41. 28 rows read, 22 queued, 6 rejected with a reason each. Row 28 failed later, so 21 were saved. | Pass | |
+| L03 | R3 | Upload the same file again after 10 minutes | No new history rows | Uploaded again at 03:52. The 12 shipments in the file kept the same 21 history rows. | Pass | |
+| L04 | R4, R12 | Record a valid milestone in the web app | It appears in the history within 2 minutes, source `ui-sqs` | `SHP-000513` showed Dispatched within 2 seconds, source `ui-sqs`. | Pass | |
+| L05 | R4 | Send an invalid transition to `POST /api/milestones` | 409, nothing saved | 409, "Cannot move SHP-000500 from DISPATCHED to DELIVERED". The shipment did not change. | Pass | |
+| L06 | R5 | Look up SHP-000500 twenty times and time each request | DISPATCHED with 2 history rows; 95% of requests within 2 seconds | 20 of 20 requests answered. Dispatched with 2 history rows. The slowest request took 0.28 seconds. Signed in as `admin1`. | Pass | |
+| L07 | R6, R9 | Wait for row 28 of the sample to fail | Dead-letter queue shows 1 message; alarm email arrives within 5 minutes | Dead-letter queue showed 1 message. The alarm email arrived at 02:44, about 3 minutes after the upload. | Pass | |
+| L08 | R6, R15 | Turn failure injection on, record a milestone, turn it off within 4 minutes | 202 at once; the update appears later without re-entering it | The update was accepted at once at 03:53:58, and "Waiting in SQS" showed 1. The outage was turned off within a minute. The update was saved once at 03:54:58. | Pass | |
 | L09 | R6, R15 | Stop the worker on each server, upload a file, start the workers | The queue grows, then drains with no duplicates | | | |
 | L10 | R11 | `python scripts/depot_simulator.py burst --url http://<alb-dns-name> --count 250` | 500 requests, 250 new shipments, none lost; graphs saved | | | |
 | L11 | R14 | Terminate one EC2 instance | The app keeps answering and Auto Scaling starts a replacement | | | |
-| L12 | R20 | Try to reach RDS on port 3306 from a laptop | Connection fails | | | |
+| L12 | R20 | Try to reach RDS on port 3306 from a laptop | Connection fails | Port 3306 could not be reached from a laptop. Port 80 of the web app could. | Pass | |
 | L13 | R27 | Run the migration demo (below) | 40 shipments and 109 history rows loaded, 5 rows reported, 7 checks pass, S3 checksums match | | | |
 | L14 | R24 | Start an on-demand backup (`cfn/README.md`) | Job completes and a recovery point exists | | | |
 | L15 | R26 | Delete the stacks and deploy them again | Working again in under 1 hour | | | |
-| L16 | R19 | Open the app signed out, then sign in as `cs1` and open `/import` | Signed out goes to the sign-in page; `cs1` gets 403 | | | |
-| L17 | R19 | Sign in and refresh the shipment list 20 times | Stays signed in, although the load balancer uses both servers | | | |
-| L18 | R8, R21 | As `operator1` record a milestone, as `admin1` edit the same shipment, then open its audit log | Each change shows the right person, the time and the values before and after | | | |
+| L16 | R19 | Open the app signed out, then sign in as `cs1` and open `/import` | Signed out goes to the sign-in page; `cs1` gets 403 | Signed out: 7 pages go to the sign-in page and the API answers 401. `cs1` can read shipments, but gets 403 on `/import`, `/retry`, `/audit`, `/users` and when sending a milestone. | Pass | |
+| L17 | R19 | Sign in and refresh the shipment list 20 times | Stays signed in, although the load balancer uses both servers | 20 of 20 refreshes stayed signed in. The page does not show which server answered. | Pass | |
+| L18 | R8, R21 | As `operator1` record a milestone, as `admin1` edit the same shipment, then open its audit log | Each change shows the right person, the time and the values before and after | `SHP-000513`: `operator1` changed In transit to Arrived, and `admin1` changed the customer name. Both entries show the time and the values before and after. | Pass | |
 | L19 | R9, R12 | During L09, keep the workers stopped for more than 3 minutes | The `queue-age` alarm emails when the oldest update has waited over 120 seconds, and again when it clears | | | |
 | L20 | R6, R15 | Sign in as `operator1`, open a shipment, stop the RDS instance, save the milestone, then start RDS again (this takes several minutes) | "Your update is safe" at once; the milestone appears after recovery without re-entering it; the EC2 instances are not replaced | | | |
-| L21 | R1, R2, R7 | Upload `sample_data/depot_A_batch.csv` on the Import page | "Checking your file", then a report with 28 rows; after row 28 reaches the dead-letter queue it shows 21 accepted and 7 rejected if the file is new | | | |
-| L22 | R6, R25 | Open the Retry page during L08 and after L07 | "Waiting in SQS" and "Dead-letter queue" match the SQS console | | | |
+| L21 | R1, R2, R7 | Upload `sample_data/depot_A_batch.csv` on the Import page | "Checking your file", then a report with 28 rows; after row 28 reaches the dead-letter queue it shows 21 accepted and 7 rejected if the file is new | "Checking your file", then 28 rows with 22 accepted and 6 rejected. About a minute later 21 accepted and 7 rejected. The file had been uploaded before. | Pass | |
+| L22 | R6, R25 | Open the Retry page during L08 and after L07 | "Waiting in SQS" and "Dead-letter queue" match the SQS console | During L08 the page showed 1 waiting. After L21 it showed 0 waiting and 2 in the dead-letter queue, the same as the SQS console. The console was not compared during L08. | Pass | |
 | L23 | R1, R2 | Upload a 1,500-row file on the Import page (commands below) and note the time | Within 5 minutes: the report shows 1,500 accepted and 0 rejected, "Waiting in SQS" is back to 0, and a search finds SHP-010937 | | | |
 | L24 | R11, R12 | Send 500 milestone updates a minute for 15 minutes (commands below) | 7,500 of 7,500 updates accepted and saved, no error codes, and the simulator prints `PASS`; graphs of the queue and CPU saved | | | |
 
