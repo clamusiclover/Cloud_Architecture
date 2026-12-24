@@ -31,7 +31,7 @@ Stacks share IDs through exports named `logistics-poc-*` (for example `logistics
 
 **If a stack fails**, fix the cause or use a fallback from the end of this file, then run the script again. It deletes a stack whose first create failed before it tries again.
 
-**New code while the stacks are up:** commit it, run `ONLY=4 bash cfn/deploy.sh`, then `aws autoscaling start-instance-refresh --auto-scaling-group-name logistics-poc-asg`. Without the refresh, the running servers keep the old code.
+**New code while the stacks are up:** commit and push it, `git pull` in CloudShell, then run `ONLY=4 bash cfn/deploy.sh && bash cfn/replace-servers.sh`. Without the second script, the running servers keep the old code. It replaces them one at a time. The Lab blocks `start-instance-refresh`, so do not use that.
 
 **Stretch (optional):** `STRETCH=true bash cfn/deploy.sh` also deploys stack 0 and stack 6 in us-west-2: a KMS key there and the cross-Region read replica. It adds about 15 minutes and about $0.02/h. To show the DR idea before deleting it, promote the replica: `aws rds promote-read-replica --region us-west-2 --db-instance-identifier logistics-poc-db-replica`.
 
