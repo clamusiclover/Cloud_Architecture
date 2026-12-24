@@ -114,7 +114,7 @@ Numbered badges 1–7 trace the workflow. The tables under the diagram cover the
 | sg-alb | 80/443 from 0.0.0.0/0 |
 | sg-app | 80 from sg-alb; 22 from team IP/32 |
 | sg-db | 3306 from sg-app only |
-| EC2 | 2–3 × t3.micro, Amazon Linux 2023, LabRole instance profile |
+| EC2 | 2–3 × t3.micro, Amazon Linux 2023, LabInstanceProfile |
 | RDS | MySQL 8.4, db.t3.micro, Free Tier template, gp2 20 GB, single-AZ |
 | S3 | logistics-poc-imports with /raw, /processed, /rejected; versioning + SSE-S3 |
 | SQS | status-updates (visibility 60 s) + DLQ (maxReceiveCount 5) |
@@ -170,7 +170,7 @@ Each member owns one area across all three submissions, so every person's contri
 **A3 tasks**
 
 - [ ] Build the VPC, 4 subnets, 2 route tables, IGW and the 3 SGs (sg-alb, sg-app, sg-db).
-- [ ] Create the launch template: Amazon Linux 2023, t3.micro, LabRole instance profile, user-data that installs the app (`deploy/user-data.sh` in the repo).
+- [ ] Create the launch template: Amazon Linux 2023, t3.micro, LabInstanceProfile, user-data that installs the app (`deploy/user-data.sh` in the repo).
 - [ ] Create the ALB + target group with a health check on /health. Create the ASG (min 2, max 3, target tracking CPU 60%) ★.
 - [ ] High-availability test: terminate one instance and show that the ALB keeps serving and the ASG replaces it.
 - [ ] Evidence: screenshots of the VPC resource map, route tables, SG rules, ALB targets and ASG activity.

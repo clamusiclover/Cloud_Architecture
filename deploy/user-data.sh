@@ -1,7 +1,7 @@
 #!/bin/bash
 # EC2 user data for Amazon Linux 2023 (Learner Lab). Paste into the launch template.
 # Before use: upload the repo zip to S3 (aws s3 cp logistics-tracker.zip s3://<bucket>/app/) and set the values below.
-# The instance profile must be LabRole so the instance can read from S3.
+# The instance profile must be LabInstanceProfile (it gives the server LabRole), so that it can read from S3.
 set -euxo pipefail
 
 APP_BUCKET="logistics-poc-imports"          # bucket holding app/logistics-tracker.zip

@@ -91,6 +91,7 @@ python3 -m venv .venv && source .venv/bin/activate     # Windows: .venv\Scripts\
 pip install -r requirements.txt
 flask --app run seed                                  # demo users (shows their password) + 60 synthetic shipments
 flask --app run run --debug                           # http://127.0.0.1:5000
+pip install cfn-lint                                  # without it, the Lambda and template tests are skipped
 pytest -v                                             # functional tests (TC01–TC75)
 ```
 
@@ -136,7 +137,7 @@ flask --app run migrate-legacy        # migrate and reconcile the synthetic lega
     ```
 3. Launch template:
     - Amazon Linux 2023, t3.micro, 8 GB **gp2** root volume (change it from the default gp3: the Learner Lab allows gp2 only)
-    - instance profile **LabRole**
+    - instance profile **LabInstanceProfile** (it gives the server LabRole)
     - security group `sg-app`
     - user data: `deploy/user-data.sh`, after setting `DATABASE_URL`, `DEMO_PASSWORD` and the bucket name
 4. Put the instances behind the ALB (health check path `/health`) and an Auto Scaling group (min 2, max 3).
