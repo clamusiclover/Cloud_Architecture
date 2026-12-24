@@ -80,6 +80,7 @@ def test_tc06_outage_queues_update_and_retry_replays_once(app, client):
     s = Shipment.query.filter_by(shipment_ref=ref).one()
     assert s.current_status == "DISPATCHED"
     assert [m.source for m in s.milestones if m.status == "DISPATCHED"] == ["retry"]
+    assert ">Replayed</span>" in client.get("/retry").get_data(as_text=True)     # the row uses the same word as the card
 
 
 def test_tc07_delete_only_allowed_before_dispatch(client):

@@ -42,7 +42,7 @@
       <td>{{ STATUS_LABELS.get(r.payload.status, r.payload.status) }} at {{ r.payload.depot }}</td>
       <td>{{ r.payload.event_time|local }}</td>
       <td>{{ r.attempts }} / {{ max_attempts }}</td>
-      <td><span class="status state-{{ r.state }}">{{ r.state|capitalize }}</span></td>
+      <td><span class="status state-{{ r.state }}">{{ 'Replayed' if r.state == 'DONE' else r.state|capitalize }}</span></td>
       <td class="muted" style="font-size:12px">{{ r.last_error or '—' }}</td>
     </tr>
   {% else %}
