@@ -44,6 +44,7 @@ Each running copy (your laptop, your codespace) has its **own** demo database, s
 | Import `/import` | Upload a depot CSV. Rows are validated; bad rows are rejected with a reason. On AWS the file goes through S3, Lambda and SQS, and the page shows the report when it is ready | **CSV import + validation** |
 | Retry queue `/retry` | Failure injection switch, on AWS the number of updates waiting in SQS and in the dead-letter queue, `retry_queue` table, worker replays with backoff, dead-letter after 5 attempts | **Controlled retry/recovery test** |
 | Sign in `/login` | One account per person, with the operator, cs or admin role (see **Sign-in and roles**) | **R19** |
+| Users `/users` | Add a staff account, change a role or set a new password. Admin only. There is no public sign-up | **R19** |
 | Audit log `/audit` | Who created, changed or deleted what, with the values before and after. Admin only | **R8, R21** |
 | `/health` | Database check used by the ALB target group | HA demo |
 
@@ -53,11 +54,12 @@ Each running copy (your laptop, your codespace) has its **own** demo database, s
 | --- | --- | --- |
 | `cs` | `cs1` | Look up shipments and their history |
 | `operator` | `operator1` | The above, plus create shipments, import batches, record milestones and run the retry worker |
-| `admin` | `admin1` | The above, plus edit and delete shipments, failure injection and the audit log |
+| `admin` | `admin1` | The above, plus edit and delete shipments, manage users, failure injection and the audit log |
 
 - `flask seed` creates the demo users. Their password is `DEMO_PASSWORD` if it is set. Otherwise seed makes one up and **shows it once**.
-- Forgot it, or want a user of your own? `flask --app run create-user <name> --role operator` creates a user, or resets an existing one.
-- Passwords are stored as salted hashes. A session ends after 8 hours.
+- Want a user of your own, or forgot a password? An administrator does it on the **Users** page. `flask --app run create-user <name> --role operator` does the same without signing in, for example when no administrator can.
+- A new role works at once. A new password signs the person out everywhere. Administrators cannot change their own role, so there is always one left. Users cannot be deleted. To lock somebody out, set a new password.
+- Passwords are stored as salted hashes. A session ends after 8 hours without use.
 - Limits of the prototype: no MFA and no lockout after wrong passwords, and the lab build runs on HTTP, so the password is not encrypted on the way. Use the demo password only here.
 
 **Audit log.** Each entry is saved in the same transaction as the change, so there is never one without the other. Updates that go through SQS or the retry queue keep the name of the person who sent them, and rows from a depot file are logged as `file:<name>`. The app refuses to edit or delete entries.
@@ -92,7 +94,7 @@ pip install -r requirements.txt
 flask --app run seed                                  # demo users (shows their password) + 60 synthetic shipments
 flask --app run run --debug                           # http://127.0.0.1:5000
 pip install cfn-lint                                  # without it, the Lambda and template tests are skipped
-pytest -v                                             # functional tests (TC01–TC75)
+pytest -v                                             # functional tests (TC01–TC81)
 ```
 
 Try it:
@@ -153,7 +155,7 @@ sample_data/    depot_A_batch.csv with deliberate bad rows, legacy/ (synthetic e
 sql/            schema.sql (MySQL 8.4 reference DDL)
 deploy/         user-data.sh for EC2 (manual build)
 cfn/            CloudFormation stacks 0-5, stretch stack 6 + deploy.sh / delete.sh (Learner Lab build)
-tests/          pytest functional tests TC01-TC75 (SQS flows use a fake queue)
+tests/          pytest functional tests TC01-TC81 (SQS flows use a fake queue)
 docs/           A1/, A2/ (final reports + figures), A3/ (lab notes, test evidence, cost log),
                 diagrams/ (team draw.io masters), screenshots/, TEAM_PLAN.md, fact_check_A1_A2.md
 .devcontainer/  GitHub Codespaces setup

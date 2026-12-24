@@ -101,8 +101,102 @@ def test_tc53_new_users_and_role_changes_are_in_the_audit_log(app):
     auth.save_user("new1", "operator", PASSWORD + "x")
     log = entries("user:new1")
     assert [(a.action, a.who, a.before_data, a.after_data) for a in log] == [
-        ("user", "system", None, {"role": "cs"}), ("user", "system", {"role": "cs"}, {"role": "operator"})]
+        ("user", "system", None, {"role": "cs"}),
+        ("user", "system", {"role": "cs"}, {"role": "operator", "password": "changed"})]
     assert PASSWORD not in str([a.after_data for a in log])
+
+
+# ---------------------------------------------------------------- Users page (A2 Table 15: administrators manage users)
+def user_form(username=None, role="operator", password=PASSWORD, repeat=None):
+    form = {"role": role, "password": password, "password2": password if repeat is None else repeat}
+    return dict(form, username=username) if username is not None else form
+
+
+def signed_in(app, username, password=PASSWORD):
+    c = app.test_client()
+    return c, c.post("/login", data={"username": username, "password": password}).status_code == 302
+
+
+def test_tc76_admin_adds_a_user_who_can_sign_in(app, client):
+    r = client.post("/users/new", data=user_form(" Depot.B-2 ", "operator"))
+    assert r.status_code == 302 and r.headers["Location"] == "/users"
+    page = client.get("/users").get_data(as_text=True)
+    assert "User depot.b-2 created." in page and 'href="/users/depot.b-2/edit"' in page
+    c, ok = signed_in(app, "depot.b-2")
+    assert ok and c.get("/import").status_code == 200 and c.get("/users").status_code == 403
+    assert [(a.who, a.before_data, a.after_data) for a in entries("user:depot.b-2")] == [("admin-user", None, {"role": "operator"})]
+
+
+@pytest.mark.parametrize("form, message", [
+    (user_form("taken", "admin"), "already taken"),
+    (user_form("TAKEN", "admin"), "already taken"),
+    (user_form("", "cs"), "Username must have"),
+    (user_form("two words", "cs"), "Username must have"),
+    (user_form("file:depot_a.csv", "cs"), "Username must have"),
+    (user_form("system", "cs"), "Username must have"),
+    (user_form("x" * 61, "cs"), "Username must have"),
+    (user_form("new2", "boss"), "Role must be"),
+    (user_form("new2", "cs", "short"), "at least 8"),
+    (user_form("new2", "cs", ""), "at least 8"),
+    (user_form("new2", "cs", PASSWORD, "something-else"), "not the same"),
+    ({}, "Username must have"),
+])
+def test_tc77_a_bad_new_user_is_refused_and_nothing_changes(app, client, form, message):
+    auth.save_user("taken", "cs", PASSWORD + "-old")
+    before = [(u.username, u.role, u.password_hash) for u in User.query]
+    logged = AuditLog.query.count()
+    r = client.post("/users/new", data=form)
+    assert r.status_code == 200 and message in r.get_data(as_text=True)
+    assert [(u.username, u.role, u.password_hash) for u in User.query] == before
+    assert AuditLog.query.count() == logged
+    if form.get("password"):
+        assert form["password"] not in r.get_data(as_text=True)    # a typed password is never sent back
+
+
+def test_tc78_a_new_role_works_at_once_and_keeps_the_password(app, client):
+    auth.save_user("kim", "cs", PASSWORD)
+    c, _ = signed_in(app, "kim")
+    assert c.get("/import").status_code == 403
+    assert client.post("/users/kim/edit", data=user_form(role="operator", password="")).status_code == 302
+    assert c.get("/import").status_code == 200                     # same session, no new sign-in
+    assert signed_in(app, "kim")[1]
+    client.post("/users/kim/edit", data=user_form(role="operator", password=""))   # no change, no entry
+    assert [a.after_data for a in entries("user:kim")] == [{"role": "cs"}, {"role": "operator"}]
+
+
+def test_tc79_a_new_password_replaces_the_old_one_and_signs_the_person_out(app, client):
+    auth.save_user("kim", "cs", PASSWORD)
+    c, _ = signed_in(app, "kim")
+    assert client.post("/users/kim/edit", data=user_form(role="cs", password="another-one-2")).status_code == 302
+    assert c.get("/shipments").status_code == 302                  # the open session has ended
+    assert not signed_in(app, "kim")[1] and signed_in(app, "kim", "another-one-2")[1]
+    log = entries("user:kim")[-1]
+    assert (log.who, log.after_data) == ("admin-user", {"role": "cs", "password": "changed"})
+    assert client.get("/users/nobody/edit").status_code == 404
+
+
+def test_tc80_an_admin_cannot_lock_everyone_out(app, client):
+    r = client.post("/users/admin-user/edit", data=user_form(role="cs", password=""))
+    assert "cannot change your own role" in r.get_data(as_text=True)
+    assert client.get("/users").status_code == 200                 # still an administrator
+    assert client.post("/users/admin-user/edit", data=user_form(role="admin", password="another-one-2")).status_code == 302
+    assert client.get("/users").status_code == 200                 # and still signed in after a new password
+    assert signed_in(app, "admin-user", "another-one-2")[1]
+
+
+def test_tc81_two_admins_adding_the_same_name_at_once(app, client, monkeypatch):
+    """The other server saves the name after this one has checked that it is free."""
+    real = services.write_audit
+
+    def other_server_first(*args, **kwargs):
+        with db.engine.begin() as con:
+            con.execute(User.__table__.insert().values(username="kim", role="cs", password_hash="theirs"))
+        real(*args, **kwargs)
+
+    monkeypatch.setattr(services, "write_audit", other_server_first)
+    r = client.post("/users/new", data=user_form("kim", "admin"))
+    assert r.status_code == 200 and "already taken" in r.get_data(as_text=True)
+    assert [(u.role, u.password_hash) for u in User.query.filter_by(username="kim")] == [("cs", "theirs")]
 
 
 # ---------------------------------------------------------------- roles (A2 Table 15)
@@ -128,6 +222,11 @@ def test_tc30_roles_can_only_do_their_own_job(client, login_as):
         ("POST", f"/shipments/{ref}/edit", {}, "admin"),
         ("POST", "/retry/outage", {"on": "0"}, "admin"),
         ("GET", "/audit", None, "admin"),
+        ("GET", "/users", None, "admin"),
+        ("GET", "/users/new", None, "admin"),
+        ("POST", "/users/new", {}, "admin"),
+        ("GET", "/users/cs-user/edit", None, "admin"),
+        ("POST", "/users/cs-user/edit", {}, "admin"),
         ("POST", f"/shipments/{ref}/delete", {}, "admin"),
         ("DELETE", "/api/shipments/SHP-999999", None, "admin"),
     ]
@@ -142,7 +241,7 @@ def test_tc30_roles_can_only_do_their_own_job(client, login_as):
 def test_tc31_pages_hide_what_the_role_cannot_do(client, login_as):
     ref = make(client)
     links = {"cs": [], "operator": ["/shipments/new", "/import", "/retry", "Record milestone"],
-             "admin": ["/shipments/new", "/import", "/retry", "Record milestone", "/edit", "/delete", "/audit"]}
+             "admin": ["/shipments/new", "/import", "/retry", "Record milestone", "/edit", "/delete", "/audit", "/users"]}
     everything = links["admin"]
     for role, c in (("cs", login_as("cs")), ("operator", login_as("operator")), ("admin", client)):
         html = "".join(c.get(u).get_data(as_text=True) for u in ("/", "/shipments", f"/shipments/{ref}"))

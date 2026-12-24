@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon with context %}
+{% block title %}Users{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>Users</h1>
+    <p class="sub">Staff accounts. Each person has their own, and the role decides what they can do.</p>
+  </div>
+  <a class="btn btn-dark" href="{{ url_for('views.user_new') }}">{{ icon('plus') }} Add user</a>
+</div>
+<table class="table">
+  <thead><tr><th>Username</th><th>Role</th><th>Created (Malaysia)</th><th></th></tr></thead>
+  <tbody>
+  {% for u in items %}
+    <tr>
+      <td class="strong">{{ u.username }}{% if u.id == user.id %} <span class="src">you</span>{% endif %}</td>
+      <td>{{ ROLE_LABELS[u.role] }}</td>
+      <td>{{ u.created_at|local('%d.%m.%Y') }}<div class="muted">{{ u.created_at|local('%H:%M') }}</div></td>
+      <td><a class="link-btn" href="{{ url_for('views.user_edit', username=u.username) }}" aria-label="Edit {{ u.username }}">{{ icon('edit') }} Edit</a>
+        <a class="link-btn" style="margin-left:18px" href="{{ url_for('views.audit_page', entity='user:' ~ u.username) }}" aria-label="Changes to {{ u.username }}">{{ icon('shield') }} Changes</a></td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endblock %}

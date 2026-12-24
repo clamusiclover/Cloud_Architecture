@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon with context %}
+{% set role_help = {"cs": "look up only", "operator": "add and update shipments", "admin": "everything"} %}
+{% block title %}{{ 'Edit ' ~ account.username if account else 'New user' }}{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>{{ 'Edit ' ~ account.username if account else 'New user' }}</h1>
+    <p class="sub">{{ 'A new role works from the next page they open. A new password signs them out.' if account else 'Tell the person their username and password yourself. The app does not send them.' }}</p>
+  </div>
+</div>
+<form class="card" method="post" style="max-width: 820px">
+  <div class="form-grid">
+    {% if not account %}
+    <div class="field"><label for="username">Username</label>
+      <input class="input" id="username" name="username" required maxlength="60" autocomplete="off" autocapitalize="none" value="{{ form.get('username', '') }}" placeholder="e.g. operator2"></div>
+    {% endif %}
+    <div class="field"><label for="role">Role</label>
+      {% if account and account.id == user.id %}
+      <input type="hidden" name="role" value="{{ account.role }}">
+      <input class="input" id="role" value="{{ ROLE_LABELS[account.role] }}" disabled>
+      <span class="help">You cannot change your own role.</span>
+      {% else %}
+      <select class="input" id="role" name="role" required>
+        {% for r in ROLES %}<option value="{{ r }}" {{ 'selected' if form.get('role') == r }}>{{ ROLE_LABELS[r] }}: {{ role_help[r] }}</option>{% endfor %}
+      </select>
+      {% endif %}</div>
+    {% if account %}<div></div>{% endif %}
+    <div class="field"><label for="password">{{ 'New password' if account else 'Password' }} <span class="help">(at least {{ min_password }} characters{{ ', empty = keep the old one' if account }})</span></label>
+      <input class="input" id="password" name="password" type="password" minlength="{{ min_password }}" autocomplete="new-password" {{ 'required' if not account }}></div>
+    <div class="field"><label for="password2">Repeat password</label>
+      <input class="input" id="password2" name="password2" type="password" minlength="{{ min_password }}" autocomplete="new-password" {{ 'required' if not account }}></div>
+  </div>
+  <div class="form-actions">
+    <button class="btn btn-dark" type="submit">{{ icon('check') }} {{ 'Save changes' if account else 'Create user' }}</button>
+    <a class="btn btn-light" style="border:1.5px solid var(--line)" href="{{ url_for('views.users') }}">Cancel</a>
+  </div>
+</form>
+{% endblock %}

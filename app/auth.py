@@ -5,15 +5,18 @@ role may do follows Table 15 of the A2 report:
 
 * cs        look up shipments and their history
 * operator  the above, plus create shipments, import batches and record milestones
-* admin     the above, plus edit and delete shipments, failure injection and the audit log
+* admin     the above, plus edit and delete shipments, manage users, failure injection and the audit log
 """
+import hashlib
 import os
+import re
 import secrets
 from functools import wraps
 from types import SimpleNamespace
 
 from flask import (Blueprint, flash, g, jsonify, redirect, render_template, request, session,
                    url_for)
+from sqlalchemy.exc import IntegrityError
 from werkzeug.security import check_password_hash, generate_password_hash
 
 from . import services
@@ -27,6 +30,7 @@ QUEUE_ONLY = {"views.milestone_add", "api.add_milestone"}
 ROLE_LABELS = {"operator": "Operator", "cs": "Customer service", "admin": "Administrator"}
 DEMO_USERS = {"operator1": "operator", "cs1": "cs", "admin1": "admin"}
 MIN_PASSWORD = 8
+USERNAME_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,59}")
 # Checked when the username is unknown, so a wrong username takes as long as a wrong password.
 _DUMMY_HASH = generate_password_hash(secrets.token_hex(8))
 
@@ -34,6 +38,11 @@ _DUMMY_HASH = generate_password_hash(secrets.token_hex(8))
 # ---------------------------------------------------------------- who is signed in
 def is_api():
     return request.path.startswith("/api/")
+
+
+def password_mark(user):
+    """Kept in the session. It changes with the password, so a new password ends the old sessions."""
+    return hashlib.sha256(user.password_hash.encode()).hexdigest()[:16]
 
 
 @bp.before_app_request
@@ -47,6 +56,8 @@ def require_login():
     except DB_DOWN:
         db.session.rollback()
         g.db_down = True
+    if g.user and session.get("pw") != password_mark(g.user):
+        g.user = None
     if g.db_down:
         if request.endpoint in QUEUE_ONLY and uid and session.get("role"):
             # The user cannot be looked up, so use the name and role from the signed cookie.
@@ -90,6 +101,7 @@ def sign_in(username, password):
         return None
     session.clear()
     session["uid"], session["name"], session["role"] = user.id, user.username, user.role
+    session["pw"] = password_mark(user)
     session.permanent = True             # ends after PERMANENT_SESSION_LIFETIME
     return user
 
@@ -129,23 +141,40 @@ def api_login():
     return jsonify(username=user.username, role=user.role)
 
 
-# ---------------------------------------------------------------- managing users (flask create-user, seed)
-def save_user(username, role, password):
-    """Create a user, or give an existing one a new role and password."""
-    username = username.strip().lower()
-    if not username or len(username) > 60:
-        raise ValueError("username must have 1 to 60 characters")
-    if role not in ROLES:
-        raise ValueError(f"role must be one of {', '.join(ROLES)}")
-    if len(password) < MIN_PASSWORD:
-        raise ValueError(f"password must have at least {MIN_PASSWORD} characters")
+# ---------------------------------------------------------------- managing users (Users page, flask create-user, seed)
+def save_user(username, role, password, new=False):
+    """Create a user, or give an existing one a new role and password.
+
+    An empty password keeps the one an existing user has. With new=True a name that is taken is
+    refused, so that adding a user can never reset somebody else's account."""
+    username = str(username or "").strip().lower()
     user = User.query.filter_by(username=username).first()
-    services.write_audit("user", f"user:{username}", {"role": user.role} if user else None, {"role": role})
+    if user and new:
+        raise ValueError(f"Username '{username}' is already taken.")
+    # The audit log names users next to "system" and "file:<name>", so nobody may be called that.
+    if not user and (username == "system" or not USERNAME_RE.fullmatch(username)):
+        raise ValueError("Username must have 1 to 60 characters: letters a to z, digits, dot, dash or underscore, "
+                         "starting with a letter or digit, and not 'system'.")
+    if role not in ROLES:
+        raise ValueError(f"Role must be one of {', '.join(ROLES)}.")
+    if (password or not user) and len(password or "") < MIN_PASSWORD:
+        raise ValueError(f"Password must have at least {MIN_PASSWORD} characters.")
+    before = {"role": user.role} if user else None
+    after = {"role": role, "password": "changed"} if user and password else {"role": role}
+    if after == before:
+        return user
+    services.write_audit("user", f"user:{username}", before, after)
     if not user:
         user = User(username=username)
         db.session.add(user)
-    user.role, user.password_hash = role, generate_password_hash(password)
-    db.session.commit()
+    user.role = role
+    if password:
+        user.password_hash = generate_password_hash(password)
+    try:
+        db.session.commit()
+    except IntegrityError:               # somebody else added the same name a moment ago
+        db.session.rollback()
+        raise ValueError(f"Username '{username}' is already taken.")
     return user
 
 

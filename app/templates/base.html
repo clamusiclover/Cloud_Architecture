@@ -26,7 +26,10 @@
     <a class="nav-link {{ 'active' if ep == 'views.import_page' }}" href="{{ url_for('views.import_page') }}" title="Import depot batch">{{ icon('upload') }}</a>
     <a class="nav-link {{ 'active' if ep.startswith('views.retry') }}" href="{{ url_for('views.retry_page') }}" title="Retry queue">{{ icon('retry') }}</a>
     {% endif %}
-    {% if is_admin %}<a class="nav-link {{ 'active' if ep == 'views.audit_page' }}" href="{{ url_for('views.audit_page') }}" title="Audit log">{{ icon('shield') }}</a>{% endif %}
+    {% if is_admin %}
+    <a class="nav-link {{ 'active' if ep.startswith('views.user') }}" href="{{ url_for('views.users') }}" title="Users">{{ icon('users') }}</a>
+    <a class="nav-link {{ 'active' if ep == 'views.audit_page' }}" href="{{ url_for('views.audit_page') }}" title="Audit log">{{ icon('shield') }}</a>
+    {% endif %}
     <div class="spacer"></div>
     <a class="nav-link" href="{{ url_for('api.health') }}" title="Health check (used by the ALB)">{{ icon('pulse') }}</a>
   </aside>

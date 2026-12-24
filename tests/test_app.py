@@ -74,7 +74,7 @@ def test_tc06_outage_queues_update_and_retry_replays_once(app, client):
     assert RetryItem.query.filter_by(state="PENDING").count() == 1
     assert services.run_retry_worker()["retrying"] == 1          # still down -> retry later
     services.set_outage(False)
-    RetryItem.query.update({"next_attempt_at": db.func.now()})
+    RetryItem.query.update({"next_attempt_at": utcnow()})
     db.session.commit()
     assert services.run_retry_worker()["done"] == 1
     s = Shipment.query.filter_by(shipment_ref=ref).one()

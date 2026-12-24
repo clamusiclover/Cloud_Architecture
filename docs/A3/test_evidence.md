@@ -80,7 +80,7 @@ Write two or three sentences after the lab session: what passed, what failed and
 
 ## Local tests (not lab evidence)
 
-Run with `pytest` on 23 December 2026 with a fake queue: **120 of 120 passed** on a local MySQL 8.0.23 server, and 118 of 120 on SQLite, which skips TC61 and TC74. The numbers go from TC01 to TC75, and some tests run several times with different values. TC01 to TC23 also passed on MySQL 8.4.3 on 20 December. This does not replace the lab tests on RDS.
+Run with `pytest` on 25 December 2026 with a fake queue: **137 of 137 passed** on a local MySQL 8.0.23 server, and 135 of 137 on SQLite, which skips TC61 and TC74. The numbers go from TC01 to TC81, and some tests run several times with different values. TC01 to TC23 also passed on MySQL 8.4.3 on 20 December. This does not replace the lab tests on RDS.
 
 To run them on MySQL, set `TEST_DATABASE_URL` to an **empty test database**. The tests delete every table in it.
 
@@ -120,6 +120,9 @@ To run them on MySQL, set `TEST_DATABASE_URL` to an **empty test database**. The
 | TC73 | Errors do not show database details, and an API call over 2 MB gets 413 |
 | TC74 | Two servers that start together set up the database once (MySQL only) |
 | TC75 | Sign-in never leads to another website |
+| TC76, TC77 | Users page: an administrator adds a user who can sign in; bad or taken names, roles and passwords are refused and change nothing |
+| TC78, TC79 | A new role works at once; a new password replaces the old one, ends open sessions and is in the audit log |
+| TC80, TC81 | Administrators cannot change their own role; two administrators adding the same name at once |
 
 The loads of L23 and L24 were also tried on a laptop with MySQL 8.0.23, the real Lambda and worker code, and stand-ins for S3 and SQS. All 1,500 rows were saved in 30 seconds. A one-minute burst sent 501 updates a minute, and all 500 were saved within 3 seconds of the last request. The full 15 minutes were not run, and AWS will give different times. After the last code changes the one-minute burst was run again: 501 updates a minute, 500 of 500 saved 3 seconds after the last request.
 

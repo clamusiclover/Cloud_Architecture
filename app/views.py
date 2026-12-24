@@ -8,9 +8,9 @@ from flask import (Blueprint, Response, abort, current_app, flash, g, jsonify, r
 from sqlalchemy import func, or_
 
 from . import services
-from .auth import is_api, roles
-from .models import (DB_DOWN, STATUSES, AuditLog, ImportBatch, Milestone, RejectedRow, RetryItem, Shipment, db,
-                     utcnow)
+from .auth import MIN_PASSWORD, is_api, password_mark, roles, save_user
+from .models import (DB_DOWN, ROLES, STATUSES, AuditLog, ImportBatch, Milestone, RejectedRow, RetryItem, Shipment,
+                     User, db, utcnow)
 
 bp = Blueprint("views", __name__)
 PAGE_SIZE = 10
@@ -374,6 +374,53 @@ def retry_outage():
     flash("Simulated outage ON - new milestone writes will fail and be queued." if on
           else "Simulated outage OFF - writes go straight to the database.", "warn" if on else "ok")
     return redirect(request.referrer or url_for("views.retry_page"))
+
+
+# ------------------------------------------------------------------ users
+@bp.route("/users")
+@roles("admin")
+def users():
+    return render_template("users.html", items=User.query.order_by(User.username).all())
+
+
+def save_user_form(user=None):
+    """Save the form for a new or an existing user, or raise ValueError."""
+    form = request.form
+    role, password = form.get("role"), form.get("password", "")
+    if password != form.get("password2", ""):
+        raise ValueError("The two passwords are not the same.")
+    if user and user.id == g.user.id and role != user.role:
+        raise ValueError("You cannot change your own role. Ask another administrator.")
+    return save_user(user.username if user else form.get("username"), role, password, new=user is None)
+
+
+@bp.route("/users/new", methods=["GET", "POST"])
+@roles("admin")
+def user_new():
+    if request.method == "POST":
+        try:
+            flash(f"User {save_user_form().username} created.", "ok")
+            return redirect(url_for("views.users"))
+        except ValueError as exc:
+            flash(str(exc), "error")
+    return render_template("user_form.html", account=None, form=request.form, ROLES=ROLES, min_password=MIN_PASSWORD)
+
+
+@bp.route("/users/<username>/edit", methods=["GET", "POST"])
+@roles("admin")
+def user_edit(username):
+    account = User.query.filter_by(username=username).first_or_404()
+    if request.method == "POST":
+        try:
+            save_user_form(account)
+            if account.id == g.user.id:
+                session["pw"] = password_mark(account)      # stay signed in after changing your own password
+            flash(f"User {username} updated.", "ok")
+            return redirect(url_for("views.users"))
+        except ValueError as exc:
+            flash(str(exc), "error")
+    form = request.form if request.method == "POST" else {"role": account.role}
+    return render_template("user_form.html", account=account, form=form, ROLES=ROLES, min_password=MIN_PASSWORD)
 
 
 # ------------------------------------------------------------------ audit log

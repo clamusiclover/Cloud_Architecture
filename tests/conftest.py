@@ -3,6 +3,7 @@ import os
 import pytest
 
 from app import create_app
+from app.auth import password_mark
 from app.models import User, db
 
 
@@ -30,7 +31,7 @@ def login_as(app):
         db.session.commit()
         client = app.test_client()
         with client.session_transaction() as s:
-            s["uid"] = user.id
+            s["uid"], s["pw"] = user.id, password_mark(user)
         return client
     return make
 
