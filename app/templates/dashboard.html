@@ -29,13 +29,13 @@
     <svg class="bar-chart" viewBox="0 0 560 240" preserveAspectRatio="none" role="img" aria-label="Status updates per day">
       {% for t in y_ticks %}
         {% set y = 205 - (t / y_top) * 185 %}
-        <line x1="44" x2="556" y1="{{ y }}" y2="{{ y }}" stroke="#e6e9f0" stroke-dasharray="3 4"/>
-        <text x="36" y="{{ y + 3 }}" text-anchor="end">{{ '{:,}'.format(t) }}</text>
+        <line x1="54" x2="556" y1="{{ y }}" y2="{{ y }}" stroke="#e6e9f0" stroke-dasharray="3 4"/>
+        <text x="47" y="{{ y + 3 }}" text-anchor="end">{{ '{:,}'.format(t) }}</text>
       {% endfor %}
       {% for b in bars %}
-        {% set slot = 512 / bars|length %}
+        {% set slot = 502 / bars|length %}
         {% set h = (b.value / y_top) * 185 %}
-        {% set x = 44 + slot * loop.index0 + (slot - 38) / 2 %}
+        {% set x = 54 + slot * loop.index0 + (slot - 38) / 2 %}
         <rect class="bar" x="{{ x }}" y="{{ 205 - h }}" width="38" height="{{ h if h > 0 else 0 }}" rx="7"><title>{{ b.label }}: {{ counted(b.value, 'update') }}</title></rect>
         {% if b.value %}<text x="{{ x + 19 }}" y="{{ 199 - h }}" text-anchor="middle" style="fill:#16171d;font-weight:600">{{ '{:,}'.format(b.value) }}</text>{% endif %}
         <text x="{{ x + 19 }}" y="228" text-anchor="middle">{{ b.label }}</text>
