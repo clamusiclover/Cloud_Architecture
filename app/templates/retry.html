@@ -53,7 +53,7 @@
 {% if failed %}<p class="help">Open the shipment first and record the step that is missing. Then try the update again. Remove it if it was a mistake. A row of a depot file is also in the report on the Import page.</p>{% endif %}
 
 {% if items or is_admin %}
-<div class="section-head"><h2>Backup list</h2><span class="help">only used if the normal way to save updates does not answer</span></div>
+<div class="section-head"><h2>Backup list</h2><span class="help">updates that waited in the app, and failed ones that were saved later</span></div>
 <table class="table">
   <thead><tr><th>Shipment</th><th>Update</th><th>Tries</th><th>State</th><th>Last error</th></tr></thead>
   <tbody>

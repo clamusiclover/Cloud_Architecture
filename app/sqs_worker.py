@@ -111,6 +111,7 @@ def try_again(item):
         db.session.commit()
         raise
     item.attempts, item.state, item.last_error = item.attempts + 1, "DONE", None
+    services.accept_queued_row(item.payload)
     db.session.commit()
 
 

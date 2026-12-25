@@ -8,7 +8,7 @@ from datetime import datetime
 import pytest
 
 from app import services
-from app.models import AuditLog, Milestone, RetryItem, Shipment, User, db
+from app.models import AuditLog, ImportBatch, Milestone, RetryItem, Shipment, User, db
 from tests.test_app import SHIP, make
 from tests.test_requirement_gaps import aws  # noqa: F401 - fixture
 from tests.test_sqs_worker import FakeSQS, msg, poll
@@ -91,6 +91,29 @@ def test_tc148_a_failed_update_can_be_saved_after_the_missing_step(app, login_as
     assert [m.source for m in Milestone.query.filter_by(status="DELIVERED")] == ["retry"]
     assert AuditLog.query.order_by(AuditLog.id.desc()).first().who == "operator-user"
     assert "No update has failed." in operator.get("/retry").text
+
+
+def test_tc157_the_report_of_a_file_follows_the_failed_updates(app, client):
+    """Found on the live app in L39: "Try again" saved the row, but its report still called it rejected."""
+    make(client)
+    batch = ImportBatch(filename="b.csv", depot="DEP-A", total_rows=3, accepted=3, rejected=0)
+    db.session.add(batch)
+    db.session.commit()
+    fail(msg("DELIVERED", "2026-12-25T10:00:00", shipment_ref="SHP-000001", batch="b.csv", row_number=2),
+         msg("ARRIVED", "2026-12-25T10:00:00", shipment_ref="SHP-000777", batch="b.csv", row_number=3))
+    later, mistake = RetryItem.query.order_by(RetryItem.id).all()
+    assert (batch.accepted, batch.rejected) == (1, 2)
+
+    client.post("/retry/failed", data={"id": later.id})                     # too early, so nothing changes
+    client.post("/retry/failed", data={"id": mistake.id, "close": "1"})     # taken off the list, but never saved
+    assert (batch.accepted, batch.rejected) == (1, 2)
+
+    db.session.execute(db.update(Shipment).values(current_status="ARRIVED"))
+    db.session.execute(db.update(Milestone).values(event_time=datetime(2026, 12, 24)))
+    db.session.commit()
+    for _ in range(2):
+        client.post("/retry/failed", data={"id": later.id})
+    assert (batch.accepted, batch.rejected, [r.row_number for r in batch.rejected_rows]) == (2, 1, [3])
 
 
 def test_tc149_a_wrong_update_can_be_taken_off_the_list(client, login_as, dead_letters):

@@ -479,12 +479,26 @@ def save_batch_report(msg):
     return "recorded"
 
 
-def reject_queued_row(msg, reason):
-    """A row passed the Lambda but breaks a rule that needs the database. Add it to its batch report."""
+def report_of(msg):
+    """The report of the depot file that this update came from, and its entry among the rejected rows."""
     batch = (ImportBatch.query.filter_by(filename=str(msg.get("batch"))[:255])
              .order_by(ImportBatch.uploaded_at.desc()).first())
+    return batch, batch and RejectedRow.query.filter_by(batch_id=batch.id, row_number=msg.get("row_number")).first()
+
+
+def accept_queued_row(msg):
+    """"Try again" saved this row after all, so its batch report must not call it rejected any more."""
+    batch, rejected = report_of(msg)
+    if rejected:
+        db.session.delete(rejected)
+        batch.accepted, batch.rejected = batch.accepted + 1, batch.rejected - 1
+
+
+def reject_queued_row(msg, reason):
+    """A row passed the Lambda but breaks a rule that needs the database. Add it to its batch report."""
+    batch, rejected = report_of(msg)
     row = msg.get("row_number")
-    if not batch or not row or RejectedRow.query.filter_by(batch_id=batch.id, row_number=row).first():
+    if not batch or not row or rejected:
         return
     try:        # the queue holds UTC, the report shows the row as the depot wrote it
         msg = dict(msg, event_time=(datetime.fromisoformat(msg["event_time"]) + LOCAL_OFFSET).isoformat())

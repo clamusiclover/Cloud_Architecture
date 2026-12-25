@@ -1,6 +1,6 @@
 # A3 test cases and evidence
 
-**Status: 36 of the first 37 lab tests passed on 25 and 26 December 2026.** L34 passed only partly, because 13 requests failed when a server was ended. L40 was added later and passed too. L38 and L39 check the newest changes and wait for the next deployment. The graphs are in UTC, 8 hours behind. Times are Malaysian time. The screenshots still have to be added. Fill in "Actual", "Result" and "Screenshot" during the lab session. Name screenshots `A3_<member>_<topic>_<nn>.png`.
+**Status: 39 of 40 lab tests passed on 25 and 26 December 2026.** L34 passed only partly, because 13 requests failed when a server was ended. The app was changed, and in the repeated test L38 no request failed. The graphs are in UTC, 8 hours behind. Times are Malaysian time. Pictures of the app are listed after the lab tests. Pictures of the Users page and the audit log are still missing. Fill in "Actual", "Result" and "Screenshot" during the lab session. Name screenshots `A3_<member>_<topic>_<nn>.png`.
 
 ## What the brief asks for
 
@@ -62,8 +62,8 @@ curl -b jar https://<app-address>/api/shipments/SHP-000500
 | L35 | R24 | `bash cfn/restore-test.sh` | It prints `PASSED`: no history row and no audit entry is missing in the restored copy. The copy is deleted | Run from 16:14:19 while the app was in use. The database was restored to 16:04:18 in a temporary copy, which was ready after 11 minutes. All 16,602 history rows and all 16,312 audit entries up to that second were in the copy, 0 were missing, and nothing newer was in it. The script printed `PASSED` and deleted the copy. | Pass | |
 | L36 | R18, R22 | Show the encryption of the database, disks, bucket, queue and backups, and the versions of the system, Python and MySQL (commands below) | Everything is encrypted. Every version is still supported, and no security update is open | The database (MySQL 8.4.13, the newest 8.4 version in RDS), both disks, all 3 snapshots, both buckets, both queues and the backup vault are encrypted. Backups are kept for 35 days. Both servers run Amazon Linux 2023.12.20261219 and Python 3.13.18. No security update is open, none waits for a restart, and new ones are installed every night. The Lambda function runs on Python 3.12. | Pass | |
 | L37 | R28 | Keep the servers busy until a third one starts, then stop | Auto Scaling goes from 2 to 3 servers above 60% CPU, and back to 2 when it is quiet | A program kept the CPU of both servers busy from 16:22:11 to 16:31:13. The high-CPU alarm went on at 16:29:26, and Auto Scaling asked for a third server at 16:29:40. All 3 servers were healthy at 16:31:39. At 16:46:10, 15 minutes after the load had stopped, Auto Scaling went back to 2, and the extra server was gone at 16:47:08. The load came from a program on the servers, not from visitors. | Pass | |
-| L38 | R14 | Repeat L34 with the app that announces a planned stop | Fewer failed requests than the 13 in L34, or none | | | |
-| L39 | R7 | As `operator1`, send an update that breaks a rule through the queue, wait until it fails 5 times, and open the Retry queue. Record the missing step and press **Try again** | The update is listed with its reason. After the missing step it is saved once, and the number in the dead-letter queue goes down | | | |
+| L38 | R14 | Repeat L34 with the app that announces a planned stop | Fewer failed requests than the 13 in L34, or none | 26 December 2026. One server was ended at 04:15:07, with 2 requests a second to the sign-in page from 04:14:51 to 04:18:50. All 480 of 480 requests were answered, the slowest in 1.8 seconds. The ended server left the load balancer after 23 to 31 seconds. The new server was healthy at 04:16:47, after 1 minute 40 seconds. This was one run, and it does not show what happens when a server crashes without warning. | Pass | |
+| L39 | R7 | As `operator1`, send an update that breaks a rule through the queue, wait until it fails 5 times, and open the Retry queue. Record the missing step and press **Try again** | The update is listed with its reason. After the missing step it is saved once, and the number in the dead-letter queue goes down | 26 December 2026. A file with "In transit" for the parcel `SHP-000062`, which was only created, was uploaded at 04:11. The Retry queue listed it with the reason "Cannot move SHP-000062 from Created to In transit". **Try again** was refused with the same reason. After "Dispatched" was recorded, it was saved. A second try saved nothing more, and the history has 3 lines. The number in the dead-letter queue went from 1 to 0, and its alarm ended at 04:16. The report of the file still called the row rejected. That is corrected in the code (TC157) and needs one more deployment. | Pass | [listed](screenshots/A3_lab_app_04.png), [saved](screenshots/A3_lab_app_05.png), [history](screenshots/A3_lab_app_06.png) |
 | L40 | R8 | Create a parcel whose customer name starts with `=` and export the shipments | The name is plain text in the CSV file, not a formula | 26 December 2026, 03:26, as `operator1`. The parcel `SHP-000062` was created with the name `=1+1 Export Check`. The export writes it as `'=1+1 Export Check`, so Excel shows it as text | Pass | |
 
 **HTTPS (L30).**
@@ -111,15 +111,30 @@ sudo .venv/bin/flask --app run migrate-legacy --archive-bucket logistics-poc-imp
 
 Run it twice. The second run should load 0 shipments and 0 history rows.
 
+## Pictures of the app
+
+Taken on the live app on 26 December 2026 from 04:11 to 04:17. All people and parcels are made up.
+
+| Picture | What it shows | Requirement |
+| --- | --- | --- |
+| [app 01](screenshots/A3_lab_app_01.png) | Dashboard of an operator, with 2 failed updates on the bell | R25 |
+| [app 02](screenshots/A3_lab_app_02.png) | Search with the new button, 5 parcels found | R5 |
+| [app 03](screenshots/A3_lab_app_03.png) | Report of a depot file with 2 accepted and 2 rejected rows | R2, R7 |
+| [app 04](screenshots/A3_lab_app_04.png) | Retry queue with 2 failed updates and their reasons | R6, R7 |
+| [app 05](screenshots/A3_lab_app_05.png) | Retry queue after "Try again" | R6, R7 |
+| [app 06](screenshots/A3_lab_app_06.png) | Status history of the same parcel, where each step is stored once | R3, R4 |
+| [app 07](screenshots/A3_lab_app_07.png) | Tracking page for customers | R10 |
+| [app 08](screenshots/A3_lab_app_08.png) | Customer service can look at a parcel but not change it | R5, R19 |
+
 ## Conclusions
 
-36 of the first 37 lab tests passed on AWS. The app creates, imports, updates and tracks parcels, keeps working when one server stops, saves updates that wait during a database outage, and was deleted and deployed again in 26 minutes. L34 passed only partly. When a server was ended without warning, 13 of 480 requests failed in about 12 seconds, until the load balancer noticed. The app now announces a planned stop, and L38 has to show how much this helps. A sudden crash can still lose requests for about 10 seconds.
+39 of 40 lab tests passed on AWS. The app creates, imports, updates and tracks parcels, keeps working when one server stops, saves updates that wait during a database outage, and was deleted and deployed again in 26 minutes. L34 passed only partly. When a server was ended without warning, 13 of 480 requests failed in about 12 seconds, until the load balancer noticed. Since then the app announces a planned stop, and in L38 all 480 of 480 requests were answered. A sudden crash was not tested again and can still lose requests for about 10 seconds.
 
 The lab could not show everything in A2. The private links to the depots (R16), the copy in a second Region (R23) and twice the volume (R13) are designed but not built. The people, parcels and phone numbers are made up, and one laptop sent the load, so real depots may behave differently.
 
 ## Local tests (not lab evidence)
 
-Run with `pytest` on 26 December 2026 with a fake queue: **235 of 235 passed** on a local MySQL 8.0.23 server, and 232 of 235 on SQLite, which skips TC61, TC74 and TC85. The numbers go from TC01 to TC156, and some tests run several times with different values. TC01 to TC23 also passed on MySQL 8.4.3 on 20 December. This does not replace the lab tests on RDS.
+Run with `pytest` on 26 December 2026 with a fake queue: **236 of 236 passed** on a local MySQL 8.0.23 server, and 233 of 236 on SQLite, which skips TC61, TC74 and TC85. The numbers go from TC01 to TC157, and some tests run several times with different values. TC01 to TC23 also passed on MySQL 8.4.3 on 20 December. This does not replace the lab tests on RDS.
 
 To run them on MySQL, set `TEST_DATABASE_URL` to an **empty test database**. The tests delete every table in it.
 
@@ -191,6 +206,7 @@ To run them on MySQL, set `TEST_DATABASE_URL` to an **empty test database**. The
 | TC152 | Staff read plain words on the Retry page, in errors and in the audit log. The API keeps the technical names |
 | TC153 to TC155 | The tracking page shows how to reach somebody, no page loads anything from another website, the example file can be downloaded, and a single administrator is warned |
 | TC156 | A server that is shut down says so on `/health` and keeps working for 20 seconds |
+| TC157 | The report of a depot file counts a row as accepted after "Try again" saved it |
 | TC104 | A quick refusal, such as too many connections, does not keep the pages down |
 
 The loads of L23 and L24 were also tried on a laptop with MySQL 8.0.23, the real Lambda and worker code, and stand-ins for S3 and SQS. All 1,500 rows were saved in 30 seconds. A one-minute burst sent 501 updates a minute, and all 500 were saved within 3 seconds of the last request. The full 15 minutes were not run, and AWS will give different times. After the last code changes the one-minute burst was run again: 501 updates a minute, 500 of 500 saved 3 seconds after the last request.
