@@ -62,7 +62,7 @@ Each running copy (your laptop, your codespace) has its **own** demo database, s
 - A new role works at once. A new password signs the person out everywhere. Administrators cannot change their own role, and cannot switch off their own account, so there is always one left. Users cannot be deleted. When somebody leaves, choose **Switch off** on the Users page: they are signed out with their next click and cannot sign in, and the history keeps their name.
 - Passwords are stored as salted hashes. A session ends after 8 hours without use.
 - **Second step for administrators.** At the first sign-in the page shows a QR code. Scan it with an authenticator app, such as Google Authenticator or Microsoft Authenticator, and type the 6 digits. After that, every sign-in needs a new code. New phone? Another administrator chooses **Reset second step** on the Users page. If there is no other one, run `flask --app run reset-second-step <name>` on a server.
-- Five wrong passwords or codes in a row lock the account for 15 minutes. A new password from an administrator unlocks it at once. The disadvantage is that a stranger who knows a username can lock it on purpose.
+- Five wrong passwords or codes in a row lock the account for 15 minutes. A new password from an administrator unlocks it at once. The sign-in page then shows a countdown. The browser counts its own wrong tries for this, also for names that do not exist, so the countdown does not tell a stranger which accounts there are. Somebody whose account was locked from another computer sees only the normal message. The disadvantage is that a stranger who knows a username can lock it on purpose.
 - On AWS the app has an HTTPS address, and its cookie is never sent over plain HTTP. Locally it runs on `http://localhost`. Use the demo password only here.
 
 **Audit log.** Each entry is saved in the same transaction as the change, so there is never one without the other. Updates that go through SQS or the retry queue keep the name of the person who sent them, and rows from a depot file are logged as `file:<name>`. The app refuses to edit or delete entries.
@@ -98,7 +98,7 @@ pip install -r requirements.txt
 flask --app run seed                                  # demo users (shows their password) + 60 synthetic shipments
 flask --app run run --debug                           # http://127.0.0.1:5000
 pip install cfn-lint                                  # without it, the Lambda and template tests are skipped
-pytest -v                                             # functional tests (TC01–TC142)
+pytest -v                                             # functional tests (TC01–TC144)
 ```
 
 Try it:

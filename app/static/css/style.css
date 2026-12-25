@@ -247,6 +247,9 @@ textarea.input { height: 80px; padding: 12px 14px; resize: vertical; }
 .flash.ok { background: var(--green-bg); color: var(--green); }
 .flash.warn { background: var(--amber-bg); color: #7a5300; }
 .flash.error { background: var(--red-bg); color: var(--red); }
+.wait { display: grid; gap: 4px; }
+.wait p { margin: 0; }
+.wait .time { font-size: 30px; font-weight: 700; font-variant-numeric: tabular-nums; }
 
 /* ---------- detail ---------- */
 .detail { grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); align-items: start; }

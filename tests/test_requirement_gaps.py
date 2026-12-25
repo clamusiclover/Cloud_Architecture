@@ -144,6 +144,54 @@ def test_tc112_five_wrong_passwords_lock_the_account_for_15_minutes(app, client)
     assert password_step(app, "op2")[1].status_code == 302
 
 
+def test_tc143_the_sign_in_page_shows_how_long_to_wait(app, client, clock):
+    auth.save_user("op2", "operator", PASSWORD)
+    auth.save_user("op3", "operator", PASSWORD)
+    c = app.test_client()
+
+    def sign_in(name, password="wrong-password"):
+        return c.post("/login", data={"username": name, "password": password})
+
+    pages = {}
+    for name in ("op2", "nobody"):
+        for n in range(4):
+            assert "Too many wrong tries" not in sign_in(name).text
+        pages[name] = sign_in(name).text.replace(name, "")
+        assert "Too many wrong tries" in pages[name] and ">15:00</p>" in pages[name] and "Wrong username" not in pages[name]
+    assert pages["op2"] == pages["nobody"]                              # so nobody learns which accounts exist
+    clock.seconds += 92
+    r = sign_in(" OP2 ", PASSWORD)                                      # the right password is refused, with the time left
+    assert r.status_code == 401 and ">13:30</p>" in r.text
+    assert "Too many wrong tries" not in sign_in("op3").text            # another name does not have to wait
+
+    client.post("/users/op2/edit", data=user_form(role="operator", password="another-password"))
+    assert sign_in("op2", "another-password").status_code == 302        # an administrator ends the wait at once
+    c.post("/logout")
+    assert "Too many wrong tries" not in sign_in("op2").text
+
+
+def test_tc143_after_the_wait_the_count_starts_again(app, clock):
+    c = app.test_client()
+    for n in range(5):
+        r = c.post("/login", data={"username": "nobody", "password": "wrong-password"})
+    assert "Too many wrong tries" in r.text
+    clock.seconds += 15 * 60 + 2
+    for n in range(4):
+        r = c.post("/login", data={"username": "nobody", "password": "wrong-password"})
+        assert "Wrong username" in r.text and "Too many wrong tries" not in r.text
+
+
+def test_tc144_five_wrong_codes_show_the_wait_too(app, boss, clock):
+    c, _ = password_step(app)
+    for n in range(4):
+        assert "This code is not right" in c.post("/login/code", data={"code": "000000"}).text
+    for code in ("000000", boss()):                                     # the right code is refused as well
+        r = c.post("/login/code", data={"code": code})
+        assert r.status_code == 401 and re.search(r">1[45]:\d\d</p>", r.text) and "This code is not right" not in r.text
+    r = c.post("/login", data={"username": "boss", "password": PASSWORD})
+    assert r.status_code == 401 and "Too many wrong tries" in r.text
+
+
 def test_tc113_a_new_password_unlocks_and_a_sign_in_starts_the_count_again(app, client):
     auth.save_user("op2", "operator", PASSWORD)
     for _ in range(2):

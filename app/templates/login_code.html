@@ -18,6 +18,7 @@
       {% with messages = get_flashed_messages(with_categories=true) %}
         {% if messages %}<div class="flashes" role="alert">{% for cat, msg in messages %}<div class="flash {{ cat }}">{{ msg }}</div>{% endfor %}</div>{% endif %}
       {% endwith %}
+      {% include "_wait.html" %}
       <div class="field"><label for="code">6-digit code</label>
         <input class="input" id="code" name="code" required maxlength="7" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 ]{6,7}" title="6 digits" autofocus></div>
       <button class="btn btn-dark" type="submit">Sign in</button>

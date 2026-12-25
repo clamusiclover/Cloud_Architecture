@@ -1,0 +1,23 @@
+{# After five wrong tries: how long to wait. The button stays usable, because an administrator can unlock the account earlier. #}
+{% if wait %}{% set shown = [wait, 900]|min %}
+      <div class="flash warn wait" id="wait">
+        <p role="alert">Too many wrong tries. Please wait.</p>
+        <p class="time" role="timer" aria-label="Time left" data-seconds="{{ wait }}">{{ '%d:%02d'|format(shown // 60, shown % 60) }}</p>
+        <p>An administrator can unlock the account earlier with a new password.</p>
+      </div>
+      <script>
+        (() => {
+          const box = document.getElementById("wait"), clock = box.querySelector(".time");
+          const end = Date.now() + clock.dataset.seconds * 1000;
+          const timer = setInterval(() => {
+            const left = Math.max(0, Math.ceil((end - Date.now()) / 1000));
+            const shown = Math.min(left, 900);
+            clock.textContent = Math.floor(shown / 60) + ":" + String(shown % 60).padStart(2, "0");
+            if (left) return;
+            clearInterval(timer);
+            box.className = "flash ok";
+            box.innerHTML = '<span role="status">You can sign in again now.</span>';
+          }, 250);
+        })();
+      </script>
+{% endif %}

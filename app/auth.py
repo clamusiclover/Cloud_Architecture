@@ -153,6 +153,21 @@ def check_password(username, password):
     return user
 
 
+def count_here(username):
+    """Count a wrong try for this name in this browser, and give the seconds to wait after the fifth.
+
+    The lock itself is in the database. This only decides what the sign-in page says, and it also counts names
+    that do not exist, so the countdown does not tell a stranger which accounts there are."""
+    name, now = str(username or "").strip().lower()[:60], int(time.time())
+    others = [t for t in session.get("tries", []) if t[0] != name]
+    count, until = next((t[1:] for t in session.get("tries", []) if t[0] == name), (0, 0))
+    if until <= now:
+        count = 1 if until else count + 1
+        until = now + int(LOCK_TIME.total_seconds()) + 2 if count >= MAX_TRIES else 0     # never over before the lock
+    session["tries"] = others[-4:] + [[name, count, until]]
+    return max(0, until - now)
+
+
 def check_code(user, secret, code):
     """Accept each code once, or raise ValueError."""
     if user.locked:
@@ -188,8 +203,10 @@ def login():
         try:
             user = check_password(request.form.get("username"), request.form.get("password"))
         except ValueError as exc:
-            flash(str(exc), "error")
-            return render_template("login.html"), 401
+            wait = count_here(request.form.get("username")) if str(exc) == WRONG else 0
+            if not wait:
+                flash(str(exc), "error")
+            return render_template("login.html", wait=wait), 401
         if needs_code(user):
             session.clear()
             session["half"] = [user.id, password_mark(user), int(time.time())]
@@ -215,7 +232,7 @@ def login_code():
         flash("Please sign in again.", "error")
         return redirect(url_for("auth.login", next=request.args.get("next")))
     secret = user.code_secret or session.setdefault("new_secret", second_step.new_secret())
-    status = 200
+    status, wait = 200, 0
     if request.method == "POST":
         try:
             check_code(user, secret, request.form.get("code"))
@@ -225,10 +242,14 @@ def login_code():
             start_session(user)
             return redirect(safe_next(request.args.get("next")))
         except ValueError as exc:
-            flash(str(exc), "error")
             status = 401
+            if user.locked:              # the password was right, so the real time can be shown
+                wait = int((user.locked_until - utcnow()).total_seconds()) + 2
+                session["tries"] = [[user.username, MAX_TRIES, int(time.time()) + wait]]
+            else:
+                flash(str(exc), "error")
     qr = None if user.code_secret else second_step.qr_code(user.username, secret)
-    return render_template("login_code.html", qr=qr, secret=secret if qr else None), status
+    return render_template("login_code.html", qr=qr, secret=secret if qr else None, wait=wait), status
 
 
 @bp.route("/logout", methods=["POST"])

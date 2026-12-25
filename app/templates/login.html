@@ -7,6 +7,7 @@
       {% with messages = get_flashed_messages(with_categories=true) %}
         {% if messages %}<div class="flashes" role="alert">{% for cat, msg in messages %}<div class="flash {{ cat }}">{{ msg }}</div>{% endfor %}</div>{% endif %}
       {% endwith %}
+      {% include "_wait.html" %}
       <div class="field"><label for="username">Username</label>
         <input class="input" id="username" name="username" required maxlength="60" autocomplete="username" autocapitalize="none" autofocus value="{{ request.form.get('username', '') }}"></div>
       <div class="field"><label for="password">Password</label>
