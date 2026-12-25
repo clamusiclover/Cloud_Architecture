@@ -14,10 +14,10 @@ Status key: **In cfn** = in the CloudFormation templates (`cfn/0-kms.yaml` to `c
 | --- | --- | --- | --- | --- | --- | --- |
 | VPC, 2 public + 2 private subnets, IGW, route tables, sg-alb/sg-app/sg-db | VPC | 1 | us-east-1 | 0.0000 | M1 | In cfn (stack 1) |
 | HTTPS address: HTTP API with a VPC link | API Gateway, about $1.00 per million requests. The price page lists no fee for the VPC link of an HTTP API | 1 | us-east-1 | <0.0010 | M1 | In cfn (stack 4) |
-| Application Load Balancer, HTTP 80 (redirect) and 8080 (gateway only) | ALB, about 1 LCU at demo load | 1 | us-east-1 | 0.0305 | M1 | In cfn (stack 4) |
+| Application Load Balancer, internal, port 8080 (gateway only) | ALB, about 1 LCU at demo load | 1 | us-east-1 | 0.0305 | M1 | In cfn (stack 4) |
 | Flask API + SQS worker | EC2 t3.micro, AL2023, ASG min 2 / max 3 | 2 (3 at peak) | us-east-1 | 0.0208 | M1 | In cfn (stack 4) |
 | EC2 root volumes | EBS gp2 8 GB each (set in the launch template), $0.10/GB-month | 2 | us-east-1 | 0.0022 | M1 | In cfn (stack 4) |
-| Public IPv4 addresses | 2 EC2 (auto-assigned) + 2 ALB nodes, $0.005 each | 4 | us-east-1 | 0.0200 | M1 | In cfn (stacks 1, 4) |
+| Public IPv4 addresses | 2 EC2 (auto-assigned), $0.005 each | 2 | us-east-1 | 0.0100 | M1 | In cfn (stacks 1, 4) |
 | Database | RDS MySQL 8.4 db.t3.micro, single-AZ | 1 | us-east-1 | 0.0170 | M2 | In cfn (stack 2) |
 | Database storage | RDS gp2 20 GB; 35 days of automated backups (free up to the database size of 20 GB) | 20 GB | us-east-1 | 0.0032 | M2 | In cfn (stack 2) |
 | Import bucket (raw/ processed/ rejected/) and trail bucket | S3 Standard, versioned, a few MB | 2 | us-east-1 | <0.0010 | M3 | In cfn (stack 3) |
@@ -27,7 +27,7 @@ Status key: **In cfn** = in the CloudFormation templates (`cfn/0-kms.yaml` to `c
 | Dashboard, 9 alarms, 90-day log groups | CloudWatch | 1 + 9 | us-east-1 | 0.0056 | M3 | In cfn (stacks 3, 5) |
 | Audit trail | CloudTrail, management events to S3 only (first trail free) | 1 | us-east-1 | 0.0000 | M3 | In cfn (stack 3) |
 | Infrastructure as code | CloudFormation stacks 0–5 (+ stack 6 with STRETCH=true), deploy.sh / delete.sh | 6 (+1) | us-east-1 (+ us-west-2) | 0.0000 | M3 | In cfn |
-| **Core subtotal** | | | | **≈ 0.100** | | |
+| **Core subtotal** | | | | **≈ 0.090** | | |
 
 ### NEW services added for A3 (us-east-1)
 
@@ -56,11 +56,11 @@ The Learner Lab build has no Site-to-Site VPN: the simulated-depot VPN was dropp
 
 | Scenario | ~$/hour | ~$/day (24 h) | Hours that $50 buys |
 | --- | --- | --- | --- |
-| Core only | 0.100 | 2.39 | ≈ 500 |
-| Core + NEW | 0.115 | 2.76 | ≈ 435 |
-| Core + NEW + STRETCH (everything running) | **0.137** | 3.28 | ≈ 365 |
+| Core only | 0.090 | 2.15 | ≈ 560 |
+| Core + NEW | 0.105 | 2.52 | ≈ 475 |
+| Core + NEW + STRETCH (everything running) | **0.127** | 3.04 | ≈ 395 |
 | Load-test peak: ASG at 3 instances | +0.017 on top | | |
-| **Left up after the session ends** (EC2 stopped; ALB, both RDS instances, WAF and keys still billing) | **≈ 0.097** | **2.33** | ≈ 515 |
+| **Left up after the session ends** (EC2 stopped; ALB, both RDS instances, WAF and keys still billing) | **≈ 0.087** | **2.09** | ≈ 575 |
 
 **Planned spend for the project**
 
@@ -156,4 +156,4 @@ Do this as one task, owned by M3 with M1:
 | `6-replica.yaml` (new, stretch) | Deployed in us-west-2: DR VPC 10.1.0.0/16 with private subnets 10.1.11.0/24 (2a) and 10.1.12.0/24 (2b), a DB subnet group, a security group with no inbound rules, and an encrypted db.t3.micro read replica of the us-east-1 primary. The dashboard in stack 5 gained a replica-lag widget for us-west-2, and stack 6 has an alarm above 300 seconds. |
 | `deploy.sh` / `delete.sh` | Stack 0 is deployed first, and there's no password prompt. `STRETCH=true` adds stack 0 and stack 6 in us-west-2. Deletion removes stack 6 first, empties the backup vault, force-deletes a leftover secret and keeps the key(s) unless `DELETE_KMS=true`. |
 
-**Network.** No new subnets or routes in us-east-1. One new security group, `sg-link`, for the private connection from API Gateway. It is the only one that may use port 8080 of the ALB. WAF attaches to the existing ALB, and EC2 reaches Secrets Manager and KMS through the internet gateway, the same way it already reaches S3 and SQS. The only addition is the stretch DR VPC in us-west-2, which holds just the replica: private subnets only, no internet gateway, nothing connected to it. Replication runs inside RDS, so the two VPCs don't need to be connected.
+**Network.** No new subnets or routes in us-east-1. One new security group, `sg-link`, for the private connection from API Gateway. It is the only one that may use the ALB, which is internal and stands in the private subnets. WAF attaches to this ALB, and EC2 reaches Secrets Manager and KMS through the internet gateway, the same way it already reaches S3 and SQS. The only addition is the stretch DR VPC in us-west-2, which holds just the replica: private subnets only, no internet gateway, nothing connected to it. Replication runs inside RDS, so the two VPCs don't need to be connected.

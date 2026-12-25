@@ -8,7 +8,7 @@ The whole A3 build as CloudFormation stacks 0–5, plus an optional stretch stac
 | 1 | [1-network.yaml](1-network.yaml) | Member 1 | VPC 10.0.0.0/16, 2 public + 2 private subnets (1a/1b), IGW, route tables, sg-alb / sg-link / sg-app / sg-db | – |
 | 2 | [2-data.yaml](2-data.yaml) | Member 2 | DB subnet group, RDS MySQL 8.4 db.t3.micro, gp2 20 GB, single-AZ, database `logistics`, **encrypted with the KMS key**, automated backups for 35 days; **NEW:** Secrets Manager secret with a generated master password, and one with the first password of the app's demo users | 0, 1 |
 | 3 | [3-events.yaml](3-events.yaml) | Member 3 | S3 import bucket (versioning, **SSE-KMS**), Lambda CSV validator ★, SQS FIFO queue + DLQ ★ (**SSE-KMS**), SNS email ★, 2 DLQ alarms, CloudTrail ★ | 0 |
-| 4 | [4-compute.yaml](4-compute.yaml) | Member 1 | Launch template (AL2023, t3.micro, gp2 8 GB root disk, LabInstanceProfile, encrypted, installs the app, **reads the DB password from Secrets Manager** and connects to the database over TLS), ALB ★ + target group (/health), ASG ★ min 2 / max 3, CPU 60%; **NEW:** the HTTPS address (API Gateway with a private connection to the ALB, see **HTTPS** below) and a WAF ★ web ACL on the ALB (rate limit per visitor, AWS Common Rule Set, Known Bad Inputs) | 1, 2, 3 |
+| 4 | [4-compute.yaml](4-compute.yaml) | Member 1 | Launch template (AL2023, t3.micro, gp2 8 GB root disk, LabInstanceProfile, encrypted, installs the app, **reads the DB password from Secrets Manager** and connects to the database over TLS), internal ALB ★ + target group (/health), ASG ★ min 2 / max 3, CPU 60%; **NEW:** the HTTPS address (API Gateway with a private connection to the ALB, see **HTTPS** below) and a WAF ★ web ACL on the ALB (rate limit per visitor, AWS Common Rule Set, Known Bad Inputs) | 1, 2, 3 |
 | 5 | [5-monitoring.yaml](5-monitoring.yaml) | Member 3 | CloudWatch dashboard and 7 alarms (see **Alarms** below) → SNS; **NEW:** AWS Backup ★ plan (daily RDS backup, kept for 35 days) into a KMS-encrypted vault | 0, 2, 3, 4 |
 | 6 | [6-replica.yaml](6-replica.yaml) | Member 3 | **STRETCH, us-west-2:** DR VPC 10.1.0.0/16 (2 private subnets, no internet route), encrypted RDS db.t3.micro cross-Region read replica of the primary, and an alarm for its lag. Only with `STRETCH=true` | 0 (in us-west-2), 2 |
 
@@ -31,7 +31,7 @@ Stacks share IDs through exports named `logistics-poc-*` (for example `logistics
 
 **If a stack fails**, fix the cause or use a fallback from the end of this file, then run the script again. It deletes a stack whose first create failed before it tries again.
 
-**New code while the stacks are up:** commit and push it, `git pull` in CloudShell, then run `ONLY=4 bash cfn/deploy.sh && bash cfn/replace-servers.sh`. Without the second script, the running servers keep the old code. It replaces them one at a time. If the network stack changed too, use `ONLY="1 4"`. The Lab blocks `start-instance-refresh`, so do not use that.
+**New code while the stacks are up:** commit and push it, `git pull` in CloudShell, then run `ONLY=4 bash cfn/deploy.sh && bash cfn/replace-servers.sh`. Without the second script, the running servers keep the old code. It replaces them one at a time. If the network or the ALB changed too, use `ONLY="1 4 5"`, because stack 5 reads the name of the ALB. The Lab blocks `start-instance-refresh`, so do not use that.
 
 **Stretch (optional):** `STRETCH=true bash cfn/deploy.sh` also deploys stack 0 and stack 6 in us-west-2: a KMS key there and the cross-Region read replica. It adds about 15 minutes and about $0.02/h. To show the DR idea before deleting it, promote the replica: `aws rds promote-read-replica --region us-west-2 --db-instance-identifier logistics-poc-db-replica`.
 
@@ -58,8 +58,8 @@ cfn-lint cfn/*.yaml
 
 A2 puts CloudFront in front of the app. The Learner Lab does not offer it, and the ALB can only use HTTPS with a certificate for a domain that we would have to own. So stack 4 creates an HTTP API in API Gateway. It comes with an `https://…execute-api.us-east-1.amazonaws.com` address, a certificate from Amazon and TLS 1.2 or newer.
 
-- API Gateway sends every request to port 8080 of the ALB through a private connection (VPC link). The security group `sg-alb` lets nobody else use this port.
-- Port 80 of the ALB only redirects to the HTTPS address. `deploy.sh` switches this on after the HTTPS address has answered, up to 15 minutes after the first deployment. If it never answers, the script prints a warning and the app stays on HTTP.
+- API Gateway sends every request to port 8080 of the ALB through a private connection (VPC link). The ALB is internal, so it has no address on the internet, and `sg-alb` lets only the gateway in. The gateway cannot use a public ALB. On 25 December 2026 it answered 503 to every request, because the name of a public ALB leads to public addresses and the private subnets have no route to them.
+- While the parameter `HttpsOnly` is `false`, stack 4 also has a public ALB with an HTTP address. `deploy.sh` starts this way, waits up to 15 minutes until the HTTPS address answers, and then removes the public ALB. If it never answers, the script prints a warning and the HTTP address stays.
 - API Gateway writes the visitor's address into the header `X-Client-IP`, and WAF counts by it. Without this, all visitors would share one limit.
 - Inside our private network, the way from API Gateway to the ALB and from there to the servers is plain HTTP. The way to the database uses TLS.
 - API Gateway allows 30 seconds and 10 MB for one request. AWS switches a VPC link off after 60 days without visitors. It works again a few minutes after the next one.
@@ -214,7 +214,7 @@ aws backup list-backup-jobs --by-backup-vault-name logistics-poc-vault
 | --- | --- |
 | CloudTrail | `ENABLE_CLOUDTRAIL=false bash cfn/deploy.sh` |
 | AWS WAF | `ENABLE_WAF=false bash cfn/deploy.sh` |
-| API Gateway or its VPC link | Remove `HttpApi`, `VpcLink`, `HttpIntegration`, `HttpRoute` and `HttpStage` from stack 4, take `HttpUrl` as the address, and let WAF count by `IP` again |
+| API Gateway or its VPC link | If they exist but do not answer, nothing: the script keeps the HTTP address. If they are refused, remove `HttpApi`, `VpcLink`, `HttpIntegration`, `HttpRoute` and `HttpStage` from stack 4 and keep `HttpsOnly` at `false`. In both cases let WAF count by `IP` again |
 | AWS Backup (or LabRole can't be used by it) | `ENABLE_BACKUP=false bash cfn/deploy.sh`; show the RDS automated backup and a manual snapshot |
 | KMS key creation | Remove stack 0 and the `KmsKeyArn` imports; S3/SQS go back to SSE-S3 / SQS-managed keys, RDS to the default `aws/rds` key |
 | Secrets Manager | Put the old `DBPassword` NoEcho parameter back in stacks 2 and 4 (see git history) |

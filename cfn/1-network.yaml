@@ -2,8 +2,8 @@ AWSTemplateFormatVersion: "2010-09-09"
 Description: >-
   CT141 Scenario 04 (A3 Learner Lab) - stack 1 of 5: network and security.
   Owner: Member 1 (Network & Security). VPC across us-east-1a/1b, 2 public
-  subnets (ALB + EC2), 2 private subnets (RDS only, no internet route), IGW,
-  route tables and the three security groups sg-alb, sg-app, sg-db.
+  subnets (EC2), 2 private subnets (ALB, gateway connection and RDS, no internet
+  route), IGW, route tables and the security groups sg-alb, sg-link, sg-app, sg-db.
   No NAT gateway (cost rule in TEAM_PLAN.md).
 
 Metadata:
@@ -155,10 +155,9 @@ Resources:
     Type: AWS::EC2::SecurityGroup
     Properties:
       GroupName: !Sub "${ProjectName}-sg-alb"
-      GroupDescription: sg-alb - HTTP/HTTPS from the internet to the ALB
+      GroupDescription: sg-alb - HTTP/HTTPS from the internet to the ALB   # AWS cannot change this text later
       VpcId: !Ref Vpc
-      SecurityGroupIngress:
-        - { IpProtocol: tcp, FromPort: 80, ToPort: 80, CidrIp: 0.0.0.0/0, Description: HTTP }   # only sends browsers to the HTTPS address
+      SecurityGroupIngress:             # stack 4 opens port 80 for as long as it needs a public ALB
         - { IpProtocol: tcp, FromPort: 8080, ToPort: 8080, SourceSecurityGroupId: !Ref LinkSecurityGroup, Description: App traffic from the HTTPS gateway }
       Tags:
         - { Key: Name, Value: sg-alb }

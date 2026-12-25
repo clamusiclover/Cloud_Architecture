@@ -327,13 +327,34 @@ def test_tc125_the_cookie_of_the_https_address_is_never_sent_over_http(app):
         assert ("; Secure" in r.headers["Set-Cookie"], "Strict-Transport-Security" in r.headers) == (secure, secure)
 
 
+def template(name):
+    return pytest.importorskip("cfnlint.decode").decode(f"cfn/{name}.yaml")[0]
+
+
 def test_tc126_only_the_https_gateway_reaches_the_app(aws):
     assert aws["HttpIntegration"]["IntegrationUri"] == {"Ref": "AppListener"} and aws["HttpIntegration"]["ConnectionType"] == "VPC_LINK"
-    open_ports = {rule["FromPort"]: rule for rule in aws["AlbSecurityGroup"]["SecurityGroupIngress"]}
-    assert [p for p, rule in open_ports.items() if rule.get("CidrIp") == "0.0.0.0/0"] == [80]
-    assert open_ports[aws["AppListener"]["Port"]]["SourceSecurityGroupId"] == {"Ref": "LinkSecurityGroup"}
-    redirect = aws["HttpListener"]["DefaultActions"][0]["Fn::If"][1]
-    assert aws["HttpListener"]["Port"] == 80 and (redirect["Type"], redirect["RedirectConfig"]["Protocol"]) == ("redirect", "HTTPS")
+    assert aws["AppListener"]["LoadBalancerArn"] == {"Ref": "AppLoadBalancer"}
+    # the gateway got no answer from a public load balancer, because that one only has public addresses
+    assert aws["AppLoadBalancer"]["Scheme"] == "internal" and "PrivateSubnet1Id" in str(aws["AppLoadBalancer"]["Subnets"])
+    [rule] = aws["AlbSecurityGroup"]["SecurityGroupIngress"]
+    assert (rule["FromPort"], rule["SourceSecurityGroupId"]) == (aws["AppListener"]["Port"], {"Ref": "LinkSecurityGroup"})
+
+
+def test_tc133_the_http_address_goes_away_completely():
+    compute = template("4-compute")
+    assert compute["Conditions"]["PublicAddress"] == {"Fn::Equals": [{"Ref": "HttpsOnly"}, "false"]}
+    public = {name for name, r in compute["Resources"].items()
+              if r["Properties"].get("Scheme") == "internet-facing" or r["Properties"].get("CidrIp") == "0.0.0.0/0"}
+    assert public == {"LoadBalancer", "PublicHttpRule"}
+    assert {compute["Resources"][name].get("Condition") for name in public} == {"PublicAddress"}
+
+
+def test_tc134_no_stack_reads_a_name_that_goes_away():
+    """CloudFormation refuses to remove an export that another stack still imports."""
+    stacks = [template(name) for name in ("0-kms", "1-network", "2-data", "3-events", "4-compute", "5-monitoring")]
+    stay = {o["Export"]["Name"]["Fn::Sub"] for t in stacks for o in t["Outputs"].values() if "Export" in o and "Condition" not in o}
+    read = {name for t in stacks for name in re.findall(r"'Fn::ImportValue': \{'Fn::Sub': '([^']+)'\}", str(t))}
+    assert "${ProjectName}-AppAlbFullName" in read and read <= stay
 
 
 def test_tc127_the_firewall_counts_visitors_and_not_the_gateway(aws):
@@ -356,7 +377,7 @@ def test_tc128_backups_logs_and_buckets_follow_the_reports(aws):
 
 
 def test_tc129_a_broken_server_is_found_quickly(aws):
-    group = aws["TargetGroup"]
+    group = aws["AppTargetGroup"]
     assert group["HealthCheckIntervalSeconds"] * group["UnhealthyThresholdCount"] <= 10
     assert 3 < group["HealthCheckTimeoutSeconds"] < group["HealthCheckIntervalSeconds"]         # /health may wait 3 s for the database
 

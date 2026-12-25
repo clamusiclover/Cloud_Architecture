@@ -6,7 +6,7 @@ Description: >-
   an ALB with health check /health, and an Auto Scaling group (min 2 / max 3,
   target CPU 60%) across us-east-1a/1b. The public address is an HTTPS address of
   API Gateway, which stands in for CloudFront because the Learner Lab does not
-  offer that (R17). The ALB on HTTP 80 only sends browsers to it.
+  offer that (R17). The ALB is internal, so nobody can go around that address.
   NEW in A3: an AWS WAF web ACL on the ALB (rate limit per IP + two AWS managed
   rule groups), and the DB password is read from Secrets Manager at boot instead
   of being passed in as a parameter. Needs stacks 1-3, and the app zip uploaded
@@ -56,13 +56,14 @@ Parameters:
     Default: "false"
     AllowedValues: ["true", "false"]
     Description: >-
-      false: the ALB on port 80 still shows the app. deploy.sh sets this to true once the
-      HTTPS address has answered, so that a problem with it never takes the app offline.
+      false: a second, public ALB also shows the app over HTTP. deploy.sh sets this to true once
+      the HTTPS address has answered, so that a problem with it never takes the app offline.
 
 Conditions:
-  RedirectToHttps: !Equals [!Ref HttpsOnly, "true"]
+  PublicAddress: !Equals [!Ref HttpsOnly, "false"]
   HasKey: !Not [!Equals [!Ref KeyName, ""]]
   CreateWaf: !Equals [!Ref EnableWaf, "true"]
+  PublicWaf: !And [!Condition CreateWaf, !Condition PublicAddress]
 
 Resources:
   AppLogGroup:
@@ -214,10 +215,10 @@ Resources:
                 DbSecretArn: !ImportValue { "Fn::Sub": "${ProjectName}-DbSecretArn" }
                 AppLoginSecretArn: !ImportValue { "Fn::Sub": "${ProjectName}-AppLoginSecretArn" }
 
-  TargetGroup:
+  AppTargetGroup:
     Type: AWS::ElasticLoadBalancingV2::TargetGroup
     Properties:
-      Name: !Sub "${ProjectName}-tg"
+      Name: !Sub "${ProjectName}-app-tg"
       VpcId: !ImportValue { "Fn::Sub": "${ProjectName}-VpcId" }
       Protocol: HTTP
       Port: 80
@@ -233,8 +234,38 @@ Resources:
         - { Key: Project, Value: CT141-S04 }
         - { Key: Owner, Value: !Ref Owner }
 
+  # Internal, or the gateway cannot reach it: the name of a public ALB leads to public addresses,
+  # and the private subnets have no route to those.
+  AppLoadBalancer:
+    Type: AWS::ElasticLoadBalancingV2::LoadBalancer
+    Properties:
+      Name: !Sub "${ProjectName}-app-alb"
+      Type: application
+      Scheme: internal
+      Subnets:
+        - !ImportValue { "Fn::Sub": "${ProjectName}-PrivateSubnet1Id" }
+        - !ImportValue { "Fn::Sub": "${ProjectName}-PrivateSubnet2Id" }
+      SecurityGroups:
+        - !ImportValue { "Fn::Sub": "${ProjectName}-AlbSgId" }
+      LoadBalancerAttributes:
+        - { Key: idle_timeout.timeout_seconds, Value: "120" }   # same limit as gunicorn
+      Tags:
+        - { Key: Project, Value: CT141-S04 }
+        - { Key: Owner, Value: !Ref Owner }
+
+  AppListener:
+    Type: AWS::ElasticLoadBalancingV2::Listener
+    Properties:
+      LoadBalancerArn: !Ref AppLoadBalancer
+      Protocol: HTTP
+      Port: 8080                        # the security group only lets the gateway in
+      DefaultActions:
+        - { Type: forward, TargetGroupArn: !Ref AppTargetGroup }
+
+  # ---------------------------------------------------------------- HTTP address, only while HttpsOnly is false
   LoadBalancer:
     Type: AWS::ElasticLoadBalancingV2::LoadBalancer
+    Condition: PublicAddress
     Properties:
       Name: !Sub "${ProjectName}-alb"
       Type: application
@@ -245,38 +276,58 @@ Resources:
       SecurityGroups:
         - !ImportValue { "Fn::Sub": "${ProjectName}-AlbSgId" }
       LoadBalancerAttributes:
-        - { Key: idle_timeout.timeout_seconds, Value: "120" }   # same limit as gunicorn
+        - { Key: idle_timeout.timeout_seconds, Value: "120" }
       Tags:
         - { Key: Project, Value: CT141-S04 }
         - { Key: Owner, Value: !Ref Owner }
 
-  # Old links and typed addresses. 302, because a rebuilt lab gets a new HTTPS address.
+  PublicHttpRule:
+    Type: AWS::EC2::SecurityGroupIngress
+    Condition: PublicAddress
+    Properties:
+      GroupId: !ImportValue { "Fn::Sub": "${ProjectName}-AlbSgId" }
+      IpProtocol: tcp
+      FromPort: 80
+      ToPort: 80
+      CidrIp: 0.0.0.0/0
+      Description: HTTP until the HTTPS address has answered
+
+  TargetGroup:                          # a target group belongs to one ALB, so this one needs its own
+    Type: AWS::ElasticLoadBalancingV2::TargetGroup
+    Condition: PublicAddress
+    Properties:
+      Name: !Sub "${ProjectName}-tg"
+      VpcId: !ImportValue { "Fn::Sub": "${ProjectName}-VpcId" }
+      Protocol: HTTP
+      Port: 80
+      TargetType: instance
+      HealthCheckPath: /health
+      HealthCheckIntervalSeconds: 5
+      HealthCheckTimeoutSeconds: 4
+      HealthyThresholdCount: 2
+      UnhealthyThresholdCount: 2
+      TargetGroupAttributes:
+        - { Key: deregistration_delay.timeout_seconds, Value: "30" }
+      Tags:
+        - { Key: Project, Value: CT141-S04 }
+        - { Key: Owner, Value: !Ref Owner }
+
   HttpListener:
     Type: AWS::ElasticLoadBalancingV2::Listener
+    Condition: PublicAddress
     Properties:
       LoadBalancerArn: !Ref LoadBalancer
       Protocol: HTTP
       Port: 80
       DefaultActions:
-        - Fn::If:
-            - RedirectToHttps
-            - Type: redirect
-              RedirectConfig:
-                Protocol: HTTPS
-                Host: !Sub "${HttpApi}.execute-api.${AWS::Region}.amazonaws.com"
-                Port: "443"
-                StatusCode: HTTP_302
-            - { Type: forward, TargetGroupArn: !Ref TargetGroup }
-
-  # The app itself. The security group only lets the gateway in.
-  AppListener:
-    Type: AWS::ElasticLoadBalancingV2::Listener
-    Properties:
-      LoadBalancerArn: !Ref LoadBalancer
-      Protocol: HTTP
-      Port: 8080
-      DefaultActions:
         - { Type: forward, TargetGroupArn: !Ref TargetGroup }
+
+  WebAclAssociation:
+    Type: AWS::WAFv2::WebACLAssociation
+    Condition: PublicWaf
+    Properties:
+      ResourceArn: !Ref LoadBalancer
+      WebACLArn: !GetAtt WebAcl.Arn
 
   # ---------------------------------------------------------------- HTTPS address (R17)
   HttpApi:
@@ -413,11 +464,11 @@ Resources:
         - { Key: Project, Value: CT141-S04 }
         - { Key: Owner, Value: !Ref Owner }
 
-  WebAclAssociation:
+  AppWebAclAssociation:
     Type: AWS::WAFv2::WebACLAssociation
     Condition: CreateWaf
     Properties:
-      ResourceArn: !Ref LoadBalancer
+      ResourceArn: !Ref AppLoadBalancer
       WebACLArn: !GetAtt WebAcl.Arn
 
   AutoScalingGroup:
@@ -434,7 +485,9 @@ Resources:
       VPCZoneIdentifier:
         - !ImportValue { "Fn::Sub": "${ProjectName}-PublicSubnet1Id" }
         - !ImportValue { "Fn::Sub": "${ProjectName}-PublicSubnet2Id" }
-      TargetGroupARNs: [!Ref TargetGroup]
+      TargetGroupARNs:
+        - !Ref AppTargetGroup
+        - !If [PublicAddress, !Ref TargetGroup, !Ref "AWS::NoValue"]
       # EC2, not ELB: /health answers 503 when the database is down. With ELB checks, Auto Scaling would
       # then replace every server, just when they must keep accepting updates into the queue (R15).
       # The ALB still stops using a single server that fails /health.
@@ -459,13 +512,23 @@ Outputs:
   AppUrl:
     Description: Open this in a browser (allow ~5 minutes for the first boot).
     Value: !GetAtt HttpApi.ApiEndpoint
+  AppLoadBalancerFullName:
+    Value: !GetAtt AppLoadBalancer.LoadBalancerFullName
+    Export: { Name: !Sub "${ProjectName}-AppAlbFullName" }
+  AppTargetGroupFullName:
+    Value: !GetAtt AppTargetGroup.TargetGroupFullName
+    Export: { Name: !Sub "${ProjectName}-AppTgFullName" }
   HttpUrl:
-    Description: The old address. It sends browsers to AppUrl once HttpsOnly is true.
+    Condition: PublicAddress
+    Description: Address without encryption, only until the HTTPS address has answered.
     Value: !Sub "http://${LoadBalancer.DNSName}"
+  # A stack 5 from before the internal ALB still reads these two. They go away with the public ALB.
   LoadBalancerFullName:
+    Condition: PublicAddress
     Value: !GetAtt LoadBalancer.LoadBalancerFullName
     Export: { Name: !Sub "${ProjectName}-AlbFullName" }
   TargetGroupFullName:
+    Condition: PublicAddress
     Value: !GetAtt TargetGroup.TargetGroupFullName
     Export: { Name: !Sub "${ProjectName}-TgFullName" }
   AutoScalingGroupName:

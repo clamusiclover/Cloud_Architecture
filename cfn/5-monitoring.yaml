@@ -81,7 +81,7 @@ Resources:
             Metric:
               Namespace: AWS/ApplicationELB
               MetricName: HTTPCode_Target_5XX_Count
-              Dimensions: [{ Name: LoadBalancer, Value: !ImportValue { "Fn::Sub": "${ProjectName}-AlbFullName" } }]
+              Dimensions: [{ Name: LoadBalancer, Value: !ImportValue { "Fn::Sub": "${ProjectName}-AppAlbFullName" } }]
             Period: 300
             Stat: Sum
         - Id: requests
@@ -90,7 +90,7 @@ Resources:
             Metric:
               Namespace: AWS/ApplicationELB
               MetricName: RequestCount
-              Dimensions: [{ Name: LoadBalancer, Value: !ImportValue { "Fn::Sub": "${ProjectName}-AlbFullName" } }]
+              Dimensions: [{ Name: LoadBalancer, Value: !ImportValue { "Fn::Sub": "${ProjectName}-AppAlbFullName" } }]
             Period: 300
             Stat: Sum
       EvaluationPeriods: 1
@@ -107,8 +107,8 @@ Resources:
       Namespace: AWS/ApplicationELB
       MetricName: UnHealthyHostCount
       Dimensions:
-        - { Name: LoadBalancer, Value: !ImportValue { "Fn::Sub": "${ProjectName}-AlbFullName" } }
-        - { Name: TargetGroup, Value: !ImportValue { "Fn::Sub": "${ProjectName}-TgFullName" } }
+        - { Name: LoadBalancer, Value: !ImportValue { "Fn::Sub": "${ProjectName}-AppAlbFullName" } }
+        - { Name: TargetGroup, Value: !ImportValue { "Fn::Sub": "${ProjectName}-AppTgFullName" } }
       Statistic: Maximum
       Period: 60
       EvaluationPeriods: 2
@@ -265,8 +265,8 @@ Resources:
               ]
             }
           - Asg: !ImportValue { "Fn::Sub": "${ProjectName}-AsgName" }
-            Alb: !ImportValue { "Fn::Sub": "${ProjectName}-AlbFullName" }
-            Tg: !ImportValue { "Fn::Sub": "${ProjectName}-TgFullName" }
+            Alb: !ImportValue { "Fn::Sub": "${ProjectName}-AppAlbFullName" }
+            Tg: !ImportValue { "Fn::Sub": "${ProjectName}-AppTgFullName" }
             Queue: !ImportValue { "Fn::Sub": "${ProjectName}-StatusQueueName" }
             Dlq: !ImportValue { "Fn::Sub": "${ProjectName}-DlqName" }
             Fn: !ImportValue { "Fn::Sub": "${ProjectName}-ValidatorFunctionName" }

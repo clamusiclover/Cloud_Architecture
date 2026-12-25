@@ -46,7 +46,7 @@ deploy() {  # deploy <n> <file> <owner> [Key=Value ...]
     --parameter-overrides ProjectName="$PROJECT" "$@"
 }
 
-stack4() {  # stack4 <true|false>: may port 80 only redirect to the HTTPS address?
+stack4() {  # stack4 <true|false>: only the HTTPS address, without the public HTTP one?
   deploy 4 4-compute.yaml member1 EnableWaf="${ENABLE_WAF:-true}" WafRateLimit="${WAF_RATE_LIMIT:-2000}" HttpsOnly="$1"
 }
 
@@ -73,6 +73,7 @@ if want 3; then
   deploy 3 3-events.yaml member3 AlertEmail="${ALERT_EMAIL}" EnableCloudTrail="${ENABLE_CLOUDTRAIL:-true}"
 fi
 
+ANSWERS=false   # has a new HTTPS address answered?
 if want 4; then
   BUCKET=$(output "$PROJECT-3" ImportsBucketName)
   echo; echo "=== Uploading the app (last commit, git archive) to s3://$BUCKET/app/ ==="
@@ -88,20 +89,21 @@ if want 4; then
     stack4 false
     URL=$(output "$PROJECT-4" AppUrl)
     echo; echo "=== Waiting until $URL answers (up to 15 minutes) ==="
-    for _ in {1..60}; do
-      if curl -fsS -m 10 -o /dev/null "$URL/health" 2>/dev/null; then HTTPS_ONLY=true; break; fi
+    END=$((SECONDS + 900))
+    while (( SECONDS < END )); do
+      if curl -fsS -m 10 -o /dev/null "$URL/health" 2>/dev/null; then ANSWERS=true; break; fi
       sleep 15
     done
-    if [[ "$HTTPS_ONLY" == true ]]; then
-      echo "It answers. From now on the HTTP address only redirects to it."
-      stack4 true
-    else
-      echo "WARNING: no answer over HTTPS. The app still works at $(output "$PROJECT-4" HttpUrl), without encryption."
-    fi
   fi
 fi
 
 want 5 && deploy 5 5-monitoring.yaml member3 EnableBackup="${ENABLE_BACKUP:-true}"
+
+# After stack 5, because a stack 5 from before the internal ALB still reads the name of the public one
+if [[ "$ANSWERS" == true ]]; then
+  echo; echo "The HTTPS address answers. Removing the HTTP address."
+  stack4 true
+fi
 
 if [[ "${STRETCH:-false}" == "true" ]]; then
   ACCOUNT=$(aws sts get-caller-identity --query Account --output text)
@@ -115,7 +117,12 @@ fi
 echo
 echo "Done."
 if want 4 || want 5; then
-  echo "App URL (allow ~5 min for first boot): $(output "$PROJECT-4" AppUrl 2>/dev/null || true)"
+  HTTP_URL=$(output "$PROJECT-4" HttpUrl 2>/dev/null || true)   # empty as soon as HTTPS works
+  if [[ -n "$HTTP_URL" ]]; then
+    echo "WARNING: no answer over HTTPS. Use $HTTP_URL, without encryption, and run this script again later."
+  else
+    echo "App URL (allow ~5 min for first boot): $(output "$PROJECT-4" AppUrl 2>/dev/null || true)"
+  fi
 fi
 if want 4; then
   echo "Sign in as operator1, cs1 or admin1. An administrator also needs an authenticator app on the phone."
