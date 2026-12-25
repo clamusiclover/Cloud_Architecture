@@ -21,5 +21,5 @@ The group decided these points on 25 December 2026, after the first lab tests. A
 
 - It follows A2 Section 8.4: the parcel number plus one more detail (the customer name), only the latest status, and never the name or phone number (R29).
 - A2 planned Cognito and ElastiCache for R10. The page needs neither. Customers have no accounts, and one more database lookup per visit is small next to the 500 updates a minute that L24 tested.
-- The only change on AWS is one more WAF rule on the load balancer, about $1 a month. One address can send 100 requests to this page in 5 minutes.
+- The only change on AWS is one more WAF rule on the load balancer, about $1 a month. One address can send 100 requests to this page in 5 minutes. WAF counts with a short delay, so more can get through before the block starts (150 in L26).
 - Known limits: the lab runs on HTTP, so the name is not encrypted on the way. Somebody who knows both the number and the name can see the status. Customers who share one internet address also share the limit.
