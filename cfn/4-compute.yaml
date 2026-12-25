@@ -165,6 +165,9 @@ Resources:
                 # 120 s: a 1,500-row file on the direct route needs about 13,000 database calls
                 # 8 requests at a time, so slow ones do not hold up the health check (R14). The connection to the
                 # ALB stays open longer than the ALB's 120 s, or the ALB would send requests into a closed one.
+                ExecStartPre=/bin/rm -f /run/logitrack-leaving
+                # A server that is shut down says so on /health and works on for 20 s. The ALB needs about 10 s to notice (R14). After a crash it starts again at once.
+                ExecStop=/bin/sh -c 'if [ -n "$MAINPID" ]; then touch /run/logitrack-leaving; sleep 20; fi'
                 ExecStart=/opt/logitrack/.venv/bin/gunicorn -w 2 --threads 4 --keep-alive 130 --timeout 120 -b 0.0.0.0:80 --access-logfile /var/log/logitrack-access.log --error-logfile /var/log/logitrack-error.log run:app
                 Restart=always
                 [Install]

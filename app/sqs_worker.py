@@ -11,7 +11,8 @@ What happens to a message:
 * applied or already applied (duplicate) -> deleted from the queue
 * permanent error (bad transition, unknown shipment data, unreadable body)
   -> left on the queue and retried after a few seconds; SQS moves it to the
-  dead-letter queue after 5 receives, which fires the DLQ alarm and SNS email
+  dead-letter queue after 5 receives, which fires the DLQ alarm and SNS email.
+  The Retry page lists it with the reason, and staff can try it again there
 * temporary error (database down, failure injection switched on) -> left on the
   queue and retried after the 60-second visibility timeout, so nothing is lost
   while the database recovers. While the database cannot be reached at all, the worker
@@ -29,18 +30,20 @@ import json
 import time
 from datetime import timedelta
 
+from flask import current_app
 from sqlalchemy import text
 
 from . import services
-from .models import DB_DOWN, Milestone, Shipment, db
+from .models import DB_DOWN, Milestone, RetryItem, Shipment, db
 
 PERMANENT_RETRY_SECONDS = 5   # quick retries, so a poison message reaches the DLQ in under a minute
 MAX_RECEIVES = 5              # maxReceiveCount of the queue in cfn/3-events.yaml
 SOURCE = "sqs"
 
 
-def apply_message(msg):
-    """Apply one queue message. Returns "recorded" or "duplicate".
+def apply_message(msg, source=None, who=None):
+    """Apply one queue message. Returns "recorded" or "duplicate". The history and the audit log
+    name `source` and `who` if they are given, else the ones in the message.
 
     Raises ValueError subclasses (ValidationError, TransitionError) for permanent
     problems and services.SimulatedOutage or database errors for temporary ones.
@@ -57,10 +60,10 @@ def apply_message(msg):
     note = msg.get("note") or (f"Imported from {msg['batch']}"[:255] if msg.get("batch") else None)
     status, note = services.check_update(msg.get("status"), depot, note)
     # CSV rows from the Lambda have no source -> "sqs"; UI/API updates (flow 4) -> "ui-sqs" / "api-sqs"
-    source = f"{str(msg['source'])[:12]}-sqs" if msg.get("source") else SOURCE
+    source = source or (f"{str(msg['source'])[:12]}-sqs" if msg.get("source") else SOURCE)
 
     # Audit log: the person who sent the update, or the depot file the row came from
-    who = str(msg.get("user") or (f"file:{msg['batch']}" if msg.get("batch") else "system"))
+    who = who or str(msg.get("user") or (f"file:{msg['batch']}" if msg.get("batch") else "system"))
 
     if services.outage_enabled():
         raise services.SimulatedOutage("Database write failed (simulated outage)")
@@ -85,6 +88,58 @@ def apply_message(msg):
     return "recorded" if created else "duplicate"
 
 
+def remember_failed(message, reason):
+    """SQS moves this message to the dead-letter queue, where only IT can see it. So the Retry page gets
+    an entry too, with the reason. A message that names no shipment is left to IT."""
+    try:
+        body = json.loads(message["Body"])
+        if isinstance(body, dict) and body.get("shipment_ref"):
+            db.session.add(RetryItem(payload=body, attempts=MAX_RECEIVES, state="FAILED", last_error=str(reason)[:255]))
+            db.session.commit()
+    except (ValueError, *DB_DOWN):
+        db.session.rollback()
+
+
+def try_again(item):
+    """Apply a failed update once more, after somebody has looked at it. Raises ValueError with the reason if
+    it still breaks a rule. Safe to repeat: an update that is already saved is a duplicate, not an error."""
+    try:
+        apply_message(item.payload, source="retry", who=services.current_user_name())
+    except (ValueError, KeyError, TypeError) as exc:
+        db.session.rollback()
+        item.attempts, item.last_error = item.attempts + 1, str(exc)[:255]
+        db.session.commit()
+        raise
+    item.attempts, item.state, item.last_error = item.attempts + 1, "DONE", None
+    db.session.commit()
+
+
+def close_failed(item):
+    """Take a failed update off the list without saving it. The audit log keeps what it was (R21)."""
+    before = {k: item.payload.get(k) for k in ("status", "depot", "event_time", "note")}
+    services.write_audit("not saved", str(item.payload.get("shipment_ref")), {**before, "reason": item.last_error})
+    item.state = "CLOSED"
+    db.session.commit()
+
+
+def remove_dead_copies(payloads):
+    """These updates are solved, so their copies leave the dead-letter queue and its alarm can end."""
+    url = current_app.config.get("SQS_DLQ_URL")
+    if not url or not payloads:
+        return
+    try:
+        sqs = services.aws_client("sqs")
+        for _ in range(10):         # up to 100 messages, the others come back after 10 seconds
+            messages = sqs.receive_message(QueueUrl=url, MaxNumberOfMessages=10, VisibilityTimeout=10).get("Messages", [])
+            for m in messages:
+                if json.loads(m["Body"]) in payloads:
+                    sqs.delete_message(QueueUrl=url, ReceiptHandle=m["ReceiptHandle"])
+            if not messages:
+                break
+    except Exception as exc:  # noqa: BLE001 - the update is solved, only the count for IT stays too high
+        current_app.logger.warning("dead-letter copy not removed: %s", exc)
+
+
 def poll_once(sqs, queue_url, wait_seconds=20, max_messages=10, log=print):
     """Receive one batch from the queue and process it. Returns counts per outcome."""
     resp = sqs.receive_message(
@@ -101,6 +156,8 @@ def poll_once(sqs, queue_url, wait_seconds=20, max_messages=10, log=print):
             # keep order: a later update for a shipment waits for the earlier one
             sqs.change_message_visibility(QueueUrl=queue_url, ReceiptHandle=m["ReceiptHandle"],
                                           VisibilityTimeout=held_groups[group])
+            if int(receives) >= MAX_RECEIVES:
+                remember_failed(m, "An earlier update of this shipment could not be saved")
             stats["held"] += 1
             continue
         body = None
@@ -114,6 +171,8 @@ def poll_once(sqs, queue_url, wait_seconds=20, max_messages=10, log=print):
             log(f"sqs-worker: permanent error (receive {receives}/5, then DLQ): {exc} | {m['Body'][:200]}")
             if int(receives) >= MAX_RECEIVES and isinstance(body, dict) and body.get("batch"):
                 services.reject_queued_row(body, exc)
+            if int(receives) >= MAX_RECEIVES:
+                remember_failed(m, exc)
             sqs.change_message_visibility(QueueUrl=queue_url, ReceiptHandle=m["ReceiptHandle"],
                                           VisibilityTimeout=PERMANENT_RETRY_SECONDS)
             if group and int(receives) < MAX_RECEIVES:   # after the last try the next one in the group gets its turn
@@ -122,6 +181,8 @@ def poll_once(sqs, queue_url, wait_seconds=20, max_messages=10, log=print):
         except Exception as exc:  # noqa: BLE001 - database down / outage: leave it for a later retry
             db.session.rollback()
             log(f"sqs-worker: temporary error, will retry after the visibility timeout: {exc}")
+            if int(receives) >= MAX_RECEIVES:
+                remember_failed(m, "The database could not save it")
             if group:
                 held_groups[group] = 60
             stats["retry"] += 1

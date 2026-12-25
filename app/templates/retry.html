@@ -1,29 +1,84 @@
 {% extends "base.html" %}
-{% from "_macros.html" import icon with context %}
+{% from "_macros.html" import icon, counted with context %}
 {% block title %}Retry queue{% endblock %}
+{% macro update(p) -%}
+<span class="one-line"><b>{{ STATUS_LABELS.get(p.status, p.status) }}</b> at {{ p.depot or p.origin_depot or '—' }}</span><div class="muted one-line">{{ (p.event_time or '—')|local }}</div>
+{%- endmacro %}
+{% macro number(n) -%}{{ '—' if n is none else '{:,}'.format(n) }}{%- endmacro %}
+{% set backup = counts.get('PENDING', 0) %}
+{% set waiting = backup if not queue else none if queue.waiting is none else queue.waiting + backup %}
 {% block content %}
 <div class="page-head">
   <div>
     <h1>Retry queue</h1>
-    <p class="sub">{% if queue %}Updates wait in SQS until the worker saves them. The backup list below is only used if SQS cannot be reached.{% else %}Updates that could not be written are parked here and replayed by the worker (fallback for SQS + DLQ).{% endif %}</p>
+    <p class="sub">Updates that are not saved yet, and updates that could not be saved.</p>
   </div>
+  {% if backup or is_admin %}
   <form method="post" action="{{ url_for('views.retry_run') }}">
-    <button class="btn btn-dark" type="submit">{{ icon('retry') }} {{ 'Retry backup list now' if queue else 'Run retry worker now' }}</button>
+    <button class="btn btn-dark" type="submit">{{ icon('retry') }} {{ 'Retry backup list now' if queue else 'Try waiting updates now' }}</button>
   </form>
+  {% endif %}
 </div>
 
-{% if queue %}
-<section class="grid status-cards" style="grid-template-columns:repeat(2,minmax(0,1fr));margin-bottom:18px">
-  <div class="scard c-blue"><div class="band">Waiting in SQS</div><div class="body"><span class="n">{{ '—' if queue.waiting is none else queue.waiting }}</span><span class="meta">{{ 'count not available' if queue.waiting is none else 'not saved yet, including the ones being tried now' }}</span></div></div>
-  <div class="scard c-orange"><div class="band">Dead-letter queue</div><div class="body"><span class="n">{{ '—' if queue.dead is none else queue.dead }}</span><span class="meta">{{ 'count not available' if queue.dead is none else 'failed 5 times, IT gets an email' }}</span></div></div>
+<section class="grid status-cards three">
+  <div class="scard c-yellow"><div class="band">Waiting</div><div class="body"><span class="n">{{ number(waiting) }}</span><span class="meta">{{ 'count not available' if waiting is none else 'saved without your help, mostly within a minute' }}</span></div></div>
+  <div class="scard c-orange"><div class="band">Failed</div><div class="body"><span class="n">{{ number(counts.get('FAILED', 0)) }}</span><span class="meta">not saved, somebody has to look at them</span></div></div>
+  <div class="scard c-green"><div class="band">Saved later</div><div class="body"><span class="n">{{ number(counts.get('DONE', 0)) }}</span><span class="meta">saved with another try</span></div></div>
 </section>
-<h2 style="font-size:16px;margin:0 0 12px">Backup list</h2>
+
+<div class="section-head">
+  <h2>Failed updates</h2>
+  {% if failed|length > 1 %}<form method="post" action="{{ url_for('views.retry_failed') }}"><button class="btn btn-light btn-sm" type="submit">{{ icon('retry') }} Try all again</button></form>{% endif %}
+</div>
+<table class="table">
+  <thead><tr><th>Shipment</th><th>Update</th><th>Why it failed</th><th>Tries</th><th></th></tr></thead>
+  <tbody>
+  {% for r in failed %}{% set ref = r.payload.shipment_ref %}
+    <tr>
+      <td data-label="Shipment"><a class="strong one-line" href="{{ url_for('views.shipment_detail', ref=ref) }}">{{ ref }}</a></td>
+      <td data-label="Update"><div>{{ update(r.payload) }}</div></td>
+      <td data-label="Why it failed" class="long">{{ (r.last_error or '—')|plain_words }}</td>
+      <td data-label="Tries">{{ r.attempts }}</td>
+      <td><div class="actions one-line">
+        <form method="post" action="{{ url_for('views.retry_failed') }}"><input type="hidden" name="id" value="{{ r.id }}">
+          <button class="link-btn" type="submit" aria-label="Try the update of {{ ref }} again">{{ icon('retry') }} Try again</button></form>
+        <form method="post" action="{{ url_for('views.retry_failed') }}" onsubmit="return confirm('Take this update off the list? It is not saved.')"><input type="hidden" name="id" value="{{ r.id }}"><input type="hidden" name="close" value="1">
+          <button class="link-btn danger" type="submit" aria-label="Take the update of {{ ref }} off the list">{{ icon('trash') }} Remove</button></form></div></td>
+    </tr>
+  {% else %}
+    <tr><td colspan="5" class="empty">No update has failed.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% if failed %}<p class="help">Open the shipment first and record the step that is missing. Then try the update again. Remove it if it was a mistake. A row of a depot file is also in the report on the Import page.</p>{% endif %}
+
+{% if items or is_admin %}
+<div class="section-head"><h2>Backup list</h2><span class="help">only used if the normal way to save updates does not answer</span></div>
+<table class="table">
+  <thead><tr><th>Shipment</th><th>Update</th><th>Tries</th><th>State</th><th>Last error</th></tr></thead>
+  <tbody>
+  {% for r in items %}
+    <tr>
+      <td data-label="Shipment"><a class="strong one-line" href="{{ url_for('views.shipment_detail', ref=r.payload.shipment_ref) }}">{{ r.payload.shipment_ref }}</a></td>
+      <td data-label="Update"><div>{{ update(r.payload) }}</div></td>
+      <td data-label="Tries">{{ r.attempts }}</td>
+      <td data-label="State"><span class="status state-{{ r.state }}">{{ 'Saved later' if r.state == 'DONE' else 'Waiting' }}</span></td>
+      <td data-label="Last error" class="long">{{ (r.last_error or '—')|plain_words }}</td>
+    </tr>
+  {% else %}
+    <tr><td colspan="5" class="empty">The backup list is empty.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
 {% endif %}
-<section class="grid status-cards{{ ' three' if not is_admin }}">
-  <div class="scard c-yellow"><div class="band">Pending</div><div class="body"><span class="n">{{ counts.get('PENDING', 0) }}</span><span class="meta">waiting for next attempt</span></div></div>
-  <div class="scard c-green"><div class="band">Replayed</div><div class="body"><span class="n">{{ counts.get('DONE', 0) }}</span><span class="meta">written after retry</span></div></div>
-  <div class="scard c-orange"><div class="band">Failed (dead letter)</div><div class="body"><span class="n">{{ counts.get('FAILED', 0) }}</span><span class="meta">after {{ max_attempts }} attempts or invalid</span></div></div>
-  {% if is_admin %}
+
+{% if is_admin %}
+<div class="section-head"><h2>For administrators</h2></div>
+<section class="grid status-cards three">
+  {% if queue %}
+  <div class="scard c-blue"><div class="band">Waiting in SQS</div><div class="body"><span class="n">{{ number(queue.waiting) }}</span><span class="meta">{{ 'count not available' if queue.waiting is none else 'not saved yet, including the ones being tried now' }}</span></div></div>
+  <div class="scard c-orange"><div class="band">Dead-letter queue</div><div class="body"><span class="n">{{ number(queue.dead) }}</span><span class="meta">{{ 'count not available' if queue.dead is none else 'failed 5 times, IT gets an email' }}</span></div></div>
+  {% endif %}
   <div class="card switch-row" style="border-radius:18px">
     <div><b>Failure injection</b><div class="help">Simulate a database outage for the recovery demo.</div></div>
     <form method="post" action="{{ url_for('views.retry_outage') }}">
@@ -31,44 +86,22 @@
       <button class="btn btn-sm {{ 'btn-danger' if outage else 'btn-primary' }}" type="submit">{{ 'Turn OFF' if outage else 'Turn ON' }}</button>
     </form>
   </div>
-  {% endif %}
 </section>
-
-<table class="table">
-  <thead><tr><th>#</th><th>Shipment</th><th>Update</th><th>Event time</th><th>Attempts</th><th>State</th><th>Last error</th></tr></thead>
-  <tbody>
-  {% for r in items %}
-    <tr>
-      <td data-label="#">{{ r.id }}</td>
-      <td data-label="Shipment"><a class="strong" href="{{ url_for('views.shipment_detail', ref=r.payload.shipment_ref) }}">{{ r.payload.shipment_ref }}</a></td>
-      <td data-label="Update">{{ STATUS_LABELS.get(r.payload.status, r.payload.status) }} at {{ r.payload.depot }}</td>
-      <td data-label="Event time">{{ r.payload.event_time|local }}</td>
-      <td data-label="Attempts">{{ r.attempts }} / {{ max_attempts }}</td>
-      <td data-label="State"><span class="status state-{{ r.state }}">{{ 'Replayed' if r.state == 'DONE' else r.state|capitalize }}</span></td>
-      <td data-label="Last error" class="muted" style="font-size:12px">{{ r.last_error or '—' }}</td>
-    </tr>
-  {% else %}
-    <tr><td colspan="7" class="empty">The queue is empty. {% if queue %}It is only used if SQS cannot be reached.{% elif is_admin %}Turn on failure injection and record a milestone to see it work.{% else %}Every update has been saved.{% endif %}</td></tr>
-  {% endfor %}
-  </tbody>
-</table>
-
-{% if is_admin %}
-<div class="card" style="margin-top:18px">
+<div class="card">
   <div class="card-head"><h2>Demo script</h2></div>
   {% if queue %}
   <ol style="margin:0;padding-left:18px;line-height:1.9">
     <li>Turn failure injection <b>ON</b>.</li>
     <li>Record a milestone on any shipment. It is accepted at once and <i>Waiting in SQS</i> goes up (AWS can take a minute to update the count).</li>
-    <li>Turn failure injection <b>OFF</b> within 4 minutes. After 5 failed tries an update moves to the dead-letter queue.</li>
+    <li>Turn failure injection <b>OFF</b> within 4 minutes. After 5 failed tries an update moves to the dead-letter queue and to the list of failed updates.</li>
     <li>Wait about a minute. The history shows the update once, with source <i>ui-sqs</i>, and the count goes back down.</li>
   </ol>
   {% else %}
   <ol style="margin:0;padding-left:18px;line-height:1.9">
     <li>Turn failure injection <b>ON</b>.</li>
-    <li>Record a milestone on any shipment → it lands here as <i>Pending</i> (API returns 202).</li>
+    <li>Record a milestone on any shipment → it lands here as <i>Waiting</i> (API returns 202).</li>
     <li>Turn failure injection <b>OFF</b> (database "recovered").</li>
-    <li>Run the retry worker (or wait for cron: <code>flask retry-worker</code>) → the item becomes <i>Replayed</i>; the history shows it once, with source <i>retry</i>.</li>
+    <li>Click <i>Try waiting updates now</i> (or wait for cron: <code>flask retry-worker</code>) → the item becomes <i>Saved later</i>; the history shows it once, with source <i>retry</i>.</li>
   </ol>
   {% endif %}
 </div>

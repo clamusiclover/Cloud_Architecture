@@ -78,7 +78,7 @@ def test_tc86_an_update_cannot_happen_before_the_last_one(client):
     assert r.status_code == 409 and "before" in r.get_json()["error"]
     page = client.post(f"/shipments/{ref}/milestones", follow_redirects=True, data=dict(
         step, event_time=(before + timedelta(hours=8)).isoformat())).text
-    assert f"{ref} cannot be DISPATCHED before it was CREATED" in page
+    assert f"{ref} cannot be Dispatched before it was Created" in page
     assert Milestone.query.count() == 1
 
     # a depot clock may run a few minutes slow: accepted, and the newest step is still on top

@@ -2,7 +2,7 @@
 {% from "_macros.html" import icon, counted, pager with context %}
 {% block title %}Audit log{% endblock %}
 {% macro values(data) -%}
-{% if data %}{% for k, v in data.items() %}<div><span class="muted">{{ k }}</span> {{ '—' if v is none else (v|local if k == 'event_time' else v) }}</div>{% endfor %}{% else %}—{% endif %}
+{% if data %}{% for k, v in data.items() %}<div><span class="muted">{{ FIELD_LABELS.get(k, k|replace('_', ' ')|capitalize) }}</span> {{ '—' if v is none else (v|local if k == 'event_time' else STATUS_LABELS.get(v, v) if k in ('status', 'current_status') else v|plain_words if k == 'reason' else v) }}</div>{% endfor %}{% else %}—{% endif %}
 {%- endmacro %}
 {% block content %}
 <div class="page-head"><div>
@@ -19,7 +19,7 @@
   <a class="link-btn" href="{{ url_with(url_for('views.audit_export')) }}" title="The newest {{ '{:,}'.format(limit) }} entries that match. Choose dates for older ones.">{{ icon('export') }} Export</a>
 </form>
 <div class="filters">
-  <span class="count">{{ '{:,}'.format(total) }} {{ 'entry' if total == 1 else 'entries' }}, newest first</span>
+  <span class="count">{{ '{:,}'.format(total) }} {{ 'entry' if total == 1 else 'entries' }}, newest first{% for k in ('from', 'to') if day_in_address(k) %}, {{ k }} {{ day_in_address(k) }}{% endfor %}</span>
   {{ pager(page, pages) }}
 </div>
 <table class="table">

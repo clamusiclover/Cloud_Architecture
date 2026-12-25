@@ -33,6 +33,10 @@ def create_app(test_config=None):
         SQS_DLQ_URL=os.environ.get("SQS_DLQ_URL") or None,   # only to show its count on the Retry page
         # Flows 1 to 3: when set, the Import page puts the file in this bucket for the Lambda validator.
         IMPORT_BUCKET=os.environ.get("IMPORT_BUCKET") or None,
+        # Shown to customers on the tracking page. Both are made up: .example and 0000 reach nobody.
+        SUPPORT_PHONE=os.environ.get("SUPPORT_PHONE", "03-0000 0000"),
+        SUPPORT_EMAIL=os.environ.get("SUPPORT_EMAIL", "help@logitrack.example"),
+        LEAVING_FILE="/run/logitrack-leaving",   # there while this server is being shut down
         MILESTONES_VIA_SQS=os.environ.get("MILESTONES_VIA_SQS", "on").lower() not in ("off", "0", "false"),
     )
     if test_config:

@@ -19,7 +19,7 @@
   {% endif %}
 </div>
 
-<section class="grid detail">
+<section class="grid detail{{ ' one' if not (can_write or not_saved) }}">
   <div class="grid" style="gap:18px">
     <div class="card">
       <div class="card-head"><h2>Shipment details</h2></div>
@@ -55,7 +55,7 @@
     {% for w in waiting %}
     <div class="card" role="status">
       <div class="card-head"><h2>{{ STATUS_LABELS[w.status] }}, queued</h2></div>
-      <p style="margin:0">Sent {{ w.sent_at|local('%H:%M') }} for {{ w.depot }}. {% if w.late %}This takes longer than usual. It may have been rejected, so ask IT to check the queue before you send it again.{% else %}It is safe in the queue, and this page updates by itself once it is saved.{% endif %}</p>
+      <p style="margin:0">Sent {{ w.sent_at|local('%H:%M') }} for {{ w.depot }}. {% if w.late %}This takes longer than usual. Look at the <a class="link-btn" href="{{ url_for('views.retry_page') }}">Retry queue</a> before you send it again.{% else %}It is safe in the queue, and this page updates by itself once it is saved.{% endif %}</p>
     </div>
     {% endfor %}
 
@@ -80,11 +80,12 @@
             {% for d in DEPOTS %}<option {{ 'selected' if d == here and s.next_statuses[0] != 'ARRIVED' }}>{{ d }}</option>{% endfor %}
           </select></div>
         <div class="field"><label for="event_time">Event time <span class="help">(Malaysian time, blank = now)</span></label>
-          <input class="input" id="event_time" name="event_time" type="datetime-local" step="1"></div>
+          <input class="input" id="event_time" name="event_time" type="datetime-local" step="1">
+          <output class="help" id="event-shown" for="event_time"></output></div>
         <div class="field"><label for="note">Note</label>
           <textarea class="input" id="note" name="note" maxlength="240" placeholder="e.g. Loaded on truck TRK-07"></textarea></div>
         <button class="btn btn-dark" type="submit">{{ icon('check') }} Save milestone</button>
-        <p class="help" style="margin:0">Allowed next: {{ s.next_statuses|map('replace', '_', ' ')|join(', ')|lower }}. Invalid transitions are rejected.</p>
+        <p class="help" style="margin:0">Allowed next: {{ s.next_statuses|map('replace', '_', ' ')|join(', ')|lower }}. Other steps are refused.</p>
       </form>
       {% else %}
         <p class="sub">Delivered – no further milestones.</p>
@@ -92,10 +93,10 @@
     </div>
     {% endif %}
 
-    {% if pending %}
+    {% if not_saved %}
     <div class="card">
-      <div class="card-head"><h2>Waiting in retry queue</h2></div>
-      {% for r in pending %}<p style="margin:0 0 8px">{{ r.payload.status }} at {{ r.payload.depot }} · attempt {{ r.attempts }}</p>{% endfor %}
+      <div class="card-head"><h2>Not saved</h2></div>
+      {% for r in not_saved %}<p style="margin:0 0 8px"><b>{{ STATUS_LABELS.get(r.payload.status, r.payload.status) }}</b> at {{ r.payload.depot or r.payload.origin_depot }} {{ 'failed: ' ~ r.last_error|plain_words if r.state == 'FAILED' else 'is waiting and is tried again soon' }}.</p>{% endfor %}
       {% if can_write %}<a class="link-btn" href="{{ url_for('views.retry_page') }}">Open retry queue →</a>{% endif %}
     </div>
     {% endif %}
@@ -117,4 +118,10 @@ function askReason() { const on = status.value === 'PROBLEM'; document.getElemen
 // A parcel arrives at another depot than the last one, so that depot has to be chosen.
 function suggestDepot() { depot.value = status.value === 'ARRIVED' ? '' : depot.dataset.here; }
 if (status) { status.addEventListener('change', askReason); status.addEventListener('change', suggestDepot); addEventListener('pageshow', askReason); askReason(); }
+// Every browser writes dates in its own order, so the chosen one is shown again with the name of the month.
+const when = document.getElementById('event_time');
+if (when) when.addEventListener('input', () => {
+  const d = new Date(when.value);
+  document.getElementById('event-shown').textContent = isNaN(d) ? '' : d.toLocaleString('en-GB', {day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit'}) + ' in Malaysia';
+});
 </script>{% endblock %}

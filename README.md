@@ -37,17 +37,17 @@ Each running copy (your laptop, your codespace) has its **own** demo database, s
 | Page | What it does | A3 evidence |
 | --- | --- | --- |
 | Dashboard `/` | KPIs (total, on the way, delivered, rejected rows), status updates per day, shipments by status | Overview for the demo |
-| Shipments `/shipments` | Search, filter (status, category, depot), sort, paginate, export CSV | **Read** |
+| Shipments `/shipments` | Search, filter (status, category, depot, days), sort, paginate, export CSV | **Read** |
 | New / Edit `/shipments/new`, `/shipments/<ref>/edit` | Create a shipment (auto number, first milestone) and edit its details | **Create / Update** |
 | Detail `/shipments/<ref>` | Full status history, plus a form to record the next milestone (only valid transitions offered) | **Status transition + history** |
 | Delete | Allowed only while a shipment is still `CREATED`, so the audit trail is kept | **Delete** (restricted) |
-| Import `/import` | Upload a depot CSV. Rows are validated; bad rows are rejected with a reason. On AWS the file goes through S3, Lambda and SQS, and the page shows the report when it is ready | **CSV import + validation** |
-| Retry queue `/retry` | On AWS the number of updates waiting in SQS and in the dead-letter queue, `retry_queue` table, worker replays with backoff, dead-letter after 5 attempts. Administrators also see the demo tools: the failure injection switch and the demo script | **Controlled retry/recovery test** |
-| Track my parcel `/track` | For customers, no sign-in. The parcel number and the customer name give the latest status in plain words and since when. It never shows a name, phone number, address, depot or history. A wrong number and a wrong name get the same answer | **R10, R29** |
+| Import `/import` | Upload a depot CSV. Rows are validated; bad rows are rejected with a reason. On AWS the file goes through S3, Lambda and SQS, and the page shows the report when it is ready. The example file can be downloaded there | **CSV import + validation** |
+| Retry queue `/retry` | How many updates wait, and every update that failed 5 times with its reason. Staff can try it again or take it off the list, and its copy leaves the dead-letter queue. The `retry_queue` table is also the backup if SQS does not answer. Administrators also see the numbers of SQS and the demo tools | **Controlled retry/recovery test** |
+| Track my parcel `/track` | For customers, no sign-in. The parcel number and the customer name give the latest status in plain words and since when. It never shows a name, phone number, address, depot or history. A wrong number and a wrong name get the same answer. The phone number and email address for questions are made up. Set `SUPPORT_PHONE` and `SUPPORT_EMAIL`, or change them in `app/__init__.py` | **R10, R29** |
 | Sign in `/login` | One account per person, with the operator, cs or admin role. An administrator also types a code from an authenticator app (see **Sign-in and roles**) | **R19** |
 | Users `/users` | Add a staff account, change a role, set a new password, or switch an account off and on. Admin only. There is no public sign-up | **R19** |
 | Audit log `/audit` | Who created, changed or deleted what, with the values before and after. Filter by shipment, person and days, and export to CSV. Admin only | **R8, R21** |
-| `/health` | Database check used by the ALB target group | HA demo |
+| `/health` | Database check used by the ALB target group. A server that is being shut down answers 503 here for 20 seconds, so the ALB sends new requests to the other one | HA demo |
 
 **Sign-in and roles** (stands in for Amazon Cognito, which the Learner Lab does not offer)
 
@@ -98,7 +98,7 @@ pip install -r requirements.txt
 flask --app run seed                                  # demo users (shows their password) + 60 synthetic shipments
 flask --app run run --debug                           # http://127.0.0.1:5000
 pip install cfn-lint                                  # without it, the Lambda and template tests are skipped
-pytest -v                                             # functional tests (TC01–TC145)
+pytest -v                                             # functional tests (TC01–TC156)
 ```
 
 Try it:
@@ -110,7 +110,7 @@ Try it:
     - turn the outage ON
     - record a milestone (it gets queued)
     - turn the outage OFF
-    - click **Run retry worker now**
+    - click **Try waiting updates now**
 
 Generate more test data, or a dispatch-period burst:
 

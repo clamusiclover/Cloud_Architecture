@@ -1,4 +1,6 @@
 """JSON API used by depot systems, the burst test script and the ALB health check."""
+import os
+
 from flask import Blueprint, current_app, jsonify, request
 from sqlalchemy import text
 
@@ -19,6 +21,8 @@ def json_body():
 
 @bp.route("/health")
 def health():
+    if os.path.exists(current_app.config["LEAVING_FILE"]):      # the ALB then sends the next requests to another server
+        return jsonify(status="leaving"), 503
     try:
         db.session.execute(text("SELECT 1"))
         return jsonify(status="ok", database="ok")
@@ -29,7 +33,7 @@ def health():
 
 @bp.route("/api/shipments", methods=["GET"])
 def list_shipments():
-    """?status= &origin_depot= &category= &q= &sort=, the same filters as the Shipments page. At most 200."""
+    """?status= &origin_depot= &category= &from= &to= &q= &sort=, the same filters as the Shipments page. At most 200."""
     return jsonify([s.to_dict() for s in filtered_shipments().limit(200)])
 
 

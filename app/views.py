@@ -7,16 +7,17 @@ from datetime import datetime, timedelta
 from urllib.parse import urlencode
 
 from flask import (Blueprint, Response, abort, current_app, flash, g, jsonify, redirect, render_template,
-                   request, session, url_for)
+                   request, send_from_directory, session, url_for)
 from sqlalchemy import func, or_
 
-from . import services
+from . import services, sqs_worker
 from .auth import MIN_PASSWORD, is_api, password_mark, reset_second_step, roles, save_user, switch_account
 from .models import (DB_DOWN, FILE_STATUSES, PROBLEM_REASONS, ROLES, STATUSES, AuditLog, ImportBatch, Milestone,
                      RejectedRow, RetryItem, Shipment, User, db, local_iso, utcnow)
 
 bp = Blueprint("views", __name__)
 PAGE_SIZE, AUDIT_PAGE_SIZE = 10, 50
+FAILED_AT_ONCE = 50         # updates that one click tries again, so the page answers in time
 AUDIT_EXPORT = 20_000       # rows in one file, so that a year of entries does not fill the memory of the server
 
 # How an update reached the app. Administrators see the word that is stored, which the AWS demo needs.
@@ -26,6 +27,14 @@ STATUS_LABELS = {
     "CREATED": "Created", "DISPATCHED": "Dispatched", "IN_TRANSIT": "In transit",
     "ARRIVED": "Arrived", "DELIVERED": "Delivered", "PROBLEM": "Problem",
 }
+# The names of the columns, as people read them. Depot files and the API keep the names from the code.
+FIELD_LABELS = {
+    "shipment_ref": "Shipment number", "customer_name": "Customer name", "customer_phone": "Customer phone",
+    "origin_depot": "Origin depot", "destination": "Destination", "category": "Category", "weight_kg": "Weight (kg)",
+    "event_time": "Event time", "current_status": "Status", "status": "Status", "depot": "Depot", "note": "Note",
+}
+PLAIN_WORDS = {**{k: v for k, v in FIELD_LABELS.items() if k not in ("status", "depot")}, **STATUS_LABELS}
+CODE_WORD = re.compile(rf"(?<![\w'-])({'|'.join(PLAIN_WORDS)})(?![\w'-])")
 # All that a customer sees on the tracking page (R10): never a depot, a reason, a name or a phone number (R29)
 CUSTOMER_STATUS = {
     "CREATED": ("Getting ready", "We have the details of your parcel. It has not left yet."),
@@ -47,8 +56,24 @@ STATUS_COLORS = {
 def local_time(value, fmt="%d %b %Y, %H:%M"):
     """Show a stored UTC time (or its ISO text) in Malaysian time."""
     if isinstance(value, str):
-        value = datetime.fromisoformat(value)
+        try:
+            value = datetime.fromisoformat(value)
+        except ValueError:          # a failed update can carry anything
+            return value
     return (value + services.LOCAL_OFFSET).strftime(fmt)
+
+
+@bp.app_template_global()
+def day_in_address(name):
+    """The day `from` or `to` as the other pages write it, like 25 Dec 2026. Empty if there is no such day."""
+    start = request.args.get(name, type=day_start)
+    return local_time(start, "%d %b %Y") if start else ""
+
+
+@bp.app_template_filter("plain_words")
+def plain_words(text):
+    """An error text for people: "weight_kg is required" becomes "Weight (kg) is required"."""
+    return CODE_WORD.sub(lambda m: PLAIN_WORDS[m[0]], str(text))
 
 
 @bp.app_template_global()
@@ -79,13 +104,14 @@ def csv_file(name, header, rows):
 @bp.app_context_processor
 def inject_globals():
     if g.get("db_down"):
-        return {"outage": False, "pending_count": 0, "today": utcnow(), "STATUS_LABELS": STATUS_LABELS}
+        return {"outage": False, "waiting_count": 0, "failed_count": 0, "today": utcnow(), "STATUS_LABELS": STATUS_LABELS}
     return {
         "STATUS_LABELS": STATUS_LABELS, "SOURCE_LABELS": SOURCE_LABELS, "STATUS_COLORS": STATUS_COLORS, "STATUSES": STATUSES,
         "FILE_STATUSES": FILE_STATUSES, "PROBLEM_REASONS": PROBLEM_REASONS,
         "DEPOTS": current_app.config["DEPOTS"], "CATEGORIES": current_app.config["CATEGORIES"],
-        "today": utcnow(), "outage": services.outage_enabled(),
-        "pending_count": RetryItem.query.filter_by(state="PENDING").count(),
+        "FIELD_LABELS": FIELD_LABELS, "today": utcnow(), "outage": services.outage_enabled(),
+        "waiting_count": RetryItem.query.filter_by(state="PENDING").count(),
+        "failed_count": RetryItem.query.filter_by(state="FAILED").count(),
     }
 
 
@@ -185,7 +211,8 @@ def dashboard():
     return render_template("dashboard.html", kpis=kpis, bars=bars, y_ticks=y_ticks, y_top=y_ticks[-1],
                            donut=donut, circ=round(circ, 2), total=total, awaiting=awaiting,
                            pending_retry=pending_retry,
-                           failed_retry=RetryItem.query.filter_by(state="FAILED").count() + (queue.get("dead") or 0))
+                           # Most updates in the dead-letter queue are on the list too, so they are not added up
+                           failed_retry=max(RetryItem.query.filter_by(state="FAILED").count(), queue.get("dead") or 0))
 
 
 # ------------------------------------------------------------------ parcel tracking for customers (R10, no sign-in)
@@ -216,6 +243,25 @@ def track():
     return render_template("track.html", ref=ref, title=title, text=text, since=shipment.milestones[0].event_time)
 
 
+# ------------------------------------------------------------------ dates in the address
+def day_start(text):
+    """The start of a Malaysian day like "2026-12-25", in UTC."""
+    day = datetime.strptime(text, "%Y-%m-%d")
+    if not 2000 <= day.year < 9999:
+        raise ValueError(text)
+    return day - services.LOCAL_OFFSET
+
+
+def on_days(q, column):
+    """Only rows from the Malaysian day `from` to the day `to`. A date that cannot be read is ignored."""
+    first, last = (request.args.get(k, type=day_start) for k in ("from", "to"))
+    if first:
+        q = q.filter(column >= first)
+    if last:
+        q = q.filter(column < last + timedelta(days=1))
+    return q
+
+
 # ------------------------------------------------------------------ shipment list
 def filtered_shipments():
     q = Shipment.query
@@ -230,6 +276,7 @@ def filtered_shipments():
         val = request.args.get(field)
         if val:
             q = q.filter(getattr(Shipment, field) == val)
+    q = on_days(q, Shipment.updated_at)
     sort = request.args.get("sort", "updated")
     order = {"updated": Shipment.updated_at.desc(), "ref": Shipment.shipment_ref.asc(),
              "weight": Shipment.weight_kg.desc(), "customer": Shipment.customer_name.asc()}
@@ -251,7 +298,8 @@ def shipments():
         {"key": "PROBLEM", "label": "Problem", "value": by_status.get("PROBLEM", 0),
          "delta": weekly_change(["PROBLEM"]), "cls": "c-dark", "bad_up": True},
     ]
-    active_filters = [(k, request.args[k]) for k in ("status", "category", "origin_depot", "q") if request.args.get(k)]
+    active_filters = [(k, request.args[k]) for k in ("status", "category", "origin_depot", "from", "to", "q")
+                      if request.args.get(k, type=day_start if k in ("from", "to") else str)]
     return render_template("shipments.html", cards=cards, active_filters=active_filters, args=request.args,
                            **one_page(filtered_shipments(), PAGE_SIZE))
 
@@ -276,7 +324,7 @@ def shipment_new():
             return redirect(url_for("views.shipment_detail", ref=s.shipment_ref))
         except services.ValidationError as exc:
             db.session.rollback()
-            flash(str(exc), "error")
+            flash(plain_words(exc), "error")
     return render_template("shipment_form.html", form=form, shipment=None)
 
 
@@ -292,7 +340,7 @@ def shipment_edit(ref):
             return redirect(url_for("views.shipment_detail", ref=ref))
         except services.ValidationError as exc:
             db.session.rollback()
-            flash(str(exc), "error")
+            flash(plain_words(exc), "error")
     form = request.form if request.method == "POST" else {
         "customer_name": s.customer_name, "customer_phone": s.customer_phone or "",
         "origin_depot": s.origin_depot, "destination": s.destination,
@@ -310,17 +358,24 @@ def shipment_delete(ref):
         flash(f"Shipment {ref} deleted.", "ok")
         return redirect(url_for("views.shipments"))
     except services.TransitionError as exc:
-        flash(str(exc), "error")
+        flash(plain_words(exc), "error")
         return redirect(url_for("views.shipment_detail", ref=ref))
+
+
+def updates_of(ref, *states):
+    """Updates of this shipment on the Retry page, the oldest first."""
+    return [i for i in RetryItem.query.filter(RetryItem.state.in_(states), RetryItem.payload["shipment_ref"].as_string() == ref)
+            .order_by(RetryItem.created_at, RetryItem.id)]
 
 
 def still_waiting(shipment):
     """Updates this user sent to the queue that are not in the history yet (kept in the session)."""
+    failed = {i.payload.get("idempotency_key") for i in updates_of(shipment.shipment_ref, "FAILED", "CLOSED")}
     keep, mine = [], []
     for ref, status, depot, key, sent_at in session.get("waiting", []):
         if ref == shipment.shipment_ref:
             sent = datetime.fromisoformat(sent_at)
-            if any(m.idempotency_key == key or (m.status == status and m.recorded_at >= sent)
+            if key in failed or any(m.idempotency_key == key or (m.status == status and m.recorded_at >= sent)
                    for m in shipment.milestones):
                 continue
             mine.append({"status": status, "depot": depot, "sent_at": sent, "late": utcnow() - sent > timedelta(minutes=10)})
@@ -333,8 +388,7 @@ def still_waiting(shipment):
 @bp.route("/shipments/<ref>")
 def shipment_detail(ref):
     s = get_shipment_or_404(ref)
-    pending = [r for r in RetryItem.query.filter_by(state="PENDING").all() if r.payload.get("shipment_ref") == ref]
-    return render_template("shipment_detail.html", s=s, pending=pending, waiting=still_waiting(s))
+    return render_template("shipment_detail.html", s=s, not_saved=updates_of(ref, "PENDING", "FAILED"), waiting=still_waiting(s))
 
 
 @bp.route("/shipments/<ref>/milestones", methods=["POST"])
@@ -356,11 +410,11 @@ def milestone_add(ref):
         msg = {"recorded": ("Milestone recorded.", "ok"),
                "duplicate": ("Duplicate update ignored (already recorded).", "warn"),
                "sent": ("Update queued. It shows in the history once it is saved, usually within seconds.", "ok"),
-               "queued": ("Database unavailable - update saved to the retry queue.", "warn")}[result]
+               "queued": ("The database is not available. The update waits in the retry queue and is saved later.", "warn")}[result]
         flash(*msg)
     except (services.ValidationError, services.TransitionError) as exc:
         db.session.rollback()
-        flash(str(exc), "error")
+        flash(plain_words(exc), "error")
     return redirect(url_for("views.shipment_detail", ref=ref))
 
 
@@ -413,13 +467,21 @@ def import_page():
                            columns=services.CSV_COLUMNS)
 
 
+@bp.route("/import/example.csv")
+@roles("operator", "admin")
+def import_example():
+    """The example file. Some of its rows are wrong on purpose, to show the reasons on the Import page."""
+    return send_from_directory(f"{current_app.root_path}/../sample_data", "depot_A_batch.csv", as_attachment=True)
+
+
 # ------------------------------------------------------------------ retry queue
 @bp.route("/retry")
 @roles("operator", "admin")
 def retry_page():
-    items = RetryItem.query.order_by(RetryItem.created_at.desc()).limit(50).all()
+    newest = RetryItem.query.order_by(RetryItem.created_at.desc(), RetryItem.id.desc())
     counts = dict(db.session.query(RetryItem.state, func.count()).group_by(RetryItem.state).all())
-    return render_template("retry.html", items=items, counts=counts, queue=services.queue_counts(),
+    return render_template("retry.html", failed=newest.filter_by(state="FAILED").limit(FAILED_AT_ONCE).all(), counts=counts,
+                           items=newest.filter(RetryItem.state.in_(["PENDING", "DONE"])).limit(50).all(), queue=services.queue_counts(),
                            max_attempts=current_app.config["RETRY_MAX_ATTEMPTS"])
 
 
@@ -430,7 +492,35 @@ def retry_run():
     RetryItem.query.filter_by(state="PENDING").update({"next_attempt_at": utcnow()})
     db.session.commit()
     stats = services.run_retry_worker()
-    flash(f"Retry worker: {stats['done']} replayed, {stats['retrying']} will retry, {stats['failed']} failed.", "ok")
+    flash(f"{stats['done']} saved, {stats['retrying']} still waiting, {stats['failed']} failed.", "ok" if not stats["failed"] else "warn")
+    return redirect(url_for("views.retry_page"))
+
+
+@bp.route("/retry/failed", methods=["POST"])
+@roles("operator", "admin")
+def retry_failed():
+    """Try one failed update (id) or all of them again, or take one off the list (close=1)."""
+    items = RetryItem.query.filter_by(state="FAILED").order_by(RetryItem.created_at, RetryItem.id).limit(FAILED_AT_ONCE)
+    if "id" in request.form:
+        items = RetryItem.query.filter_by(state="FAILED", id=request.form.get("id", type=int))
+    solved, reason = [], None
+    for item in items.all():
+        try:
+            if request.form.get("close") == "1":
+                sqs_worker.close_failed(item)
+            else:
+                sqs_worker.try_again(item)
+            solved.append(item.payload)
+        except (ValueError, KeyError, TypeError, services.SimulatedOutage) as exc:
+            reason, ref = plain_words(exc), item.payload.get("shipment_ref")
+    sqs_worker.remove_dead_copies(solved)
+    if request.form.get("close") == "1":
+        flash("The update is off the list. It was not saved.", "ok")
+    elif reason and "id" in request.form:
+        flash(f"The update of {ref} still cannot be saved. {reason}.", "error")
+    else:
+        left = RetryItem.query.filter_by(state="FAILED").count()
+        flash(f"{len(solved)} {'update' if len(solved) == 1 else 'updates'} saved, {left} still on the list.", "warn" if reason else "ok")
     return redirect(url_for("views.retry_page"))
 
 
@@ -512,27 +602,14 @@ def user_reset_step(username):
 
 
 # ------------------------------------------------------------------ audit log
-def day_start(text):
-    """The start of a Malaysian day like "2026-12-25", in UTC."""
-    day = datetime.strptime(text, "%Y-%m-%d")
-    if not 2000 <= day.year < 9999:
-        raise ValueError(text)
-    return day - services.LOCAL_OFFSET
-
-
 def filtered_audit():
     q = AuditLog.query
     entity, who = (request.args.get(k, "").strip() for k in ("entity", "who"))
-    first, last = (request.args.get(k, type=day_start) for k in ("from", "to"))
     if entity:
         q = q.filter_by(entity=entity)
     if who:
         q = q.filter(AuditLog.who.startswith(who, autoescape=True))
-    if first:
-        q = q.filter(AuditLog.at >= first)
-    if last:
-        q = q.filter(AuditLog.at < last + timedelta(days=1))
-    return q.order_by(AuditLog.id.desc())
+    return on_days(q, AuditLog.at).order_by(AuditLog.id.desc())
 
 
 @bp.route("/audit")

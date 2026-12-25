@@ -182,12 +182,12 @@ class RejectedRow(db.Model):
 
 
 class RetryItem(db.Model):
-    """Application-level queue (fallback for SQS + DLQ in the Learner Lab)."""
+    """Updates that wait because SQS cannot be reached, and every update that failed, for the Retry page."""
     __tablename__ = "retry_queue"
     id = db.Column(db.Integer, primary_key=True)
     payload = db.Column(db.JSON, nullable=False)
     attempts = db.Column(db.Integer, nullable=False, default=0)
-    state = db.Column(db.String(10), nullable=False, default="PENDING", index=True)  # PENDING|DONE|FAILED
+    state = db.Column(db.String(10), nullable=False, default="PENDING", index=True)  # PENDING|DONE|FAILED|CLOSED
     last_error = db.Column(db.String(255))
     next_attempt_at = db.Column(db.DateTime, nullable=False, default=utcnow)
     created_at = db.Column(db.DateTime, nullable=False, default=utcnow)
@@ -218,7 +218,7 @@ class AuditLog(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     at = db.Column(db.DateTime, nullable=False, default=utcnow, index=True)
     who = db.Column(db.String(60), nullable=False)     # username, "file:<name>" for depot files, or "system"
-    action = db.Column(db.String(30), nullable=False)  # create | update | delete | milestone | upload | import | setting | user | migrate
+    action = db.Column(db.String(30), nullable=False)  # create | update | delete | milestone | not saved | upload | import | setting | user | migrate
     entity = db.Column(db.String(60), nullable=False, index=True)  # shipment_ref, batch:<id>, file:<name>, user:<name> or a setting
     before_data = db.Column(db.JSON(none_as_null=True))
     after_data = db.Column(db.JSON(none_as_null=True))

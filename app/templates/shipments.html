@@ -1,7 +1,10 @@
 {% extends "base.html" %}
-{% from "_macros.html" import icon, counted, delta, pager, status_pill with context %}
+{% from "_macros.html" import icon, counted, delta, pager, search_box, status_pill with context %}
 {% block title %}Shipments{% endblock %}
-{% set filter_labels = {"status": "Status", "category": "Category", "origin_depot": "Depot", "q": "Search"} %}
+{% set filter_labels = {"status": "Status", "category": "Category", "origin_depot": "Depot", "from": "Updated from", "to": "Updated to", "q": "Search"} %}
+{% macro shown(k, v) -%}
+{{ STATUS_LABELS.get(v, v|replace('_', ' ')|capitalize) if k == 'status' else (day_in_address(k) if k in ('from', 'to') else v) }}
+{%- endmacro %}
 {% block content %}
 <div class="page-head"><h1>Shipment list</h1></div>
 
@@ -15,11 +18,17 @@
   {% endfor %}
 </section>
 
-<form class="toolbar" method="get">
-  <label class="search" style="width:310px">{{ icon('search') }}<input name="q" aria-label="Search shipments" placeholder="Number, name, phone or destination" value="{{ args.get('q', '') }}"></label>
+<form method="get">
+<div class="toolbar">
+  {{ search_box("Number, name, phone or destination", args.get('q', '')) }}
   {% if args.get('status') %}<input type="hidden" name="status" value="{{ args['status'] }}">{% endif %}
   <span class="count">{{ counted(total, "shipment") }}</span>
   <div class="right">
+    <a class="link-btn" href="{{ url_with(url_for('views.export_csv')) }}">{{ icon('export') }} Export</a>
+    {% if can_write %}<a class="btn btn-dark" href="{{ url_for('views.shipment_new') }}">{{ icon('plus') }} Add shipment</a>{% endif %}
+  </div>
+</div>
+<div class="toolbar">
     <select class="select" name="category" aria-label="Category" onchange="this.form.submit()">
       <option value="">All categories</option>
       {% for c in CATEGORIES %}<option {{ 'selected' if args.get('category') == c }}>{{ c }}</option>{% endfor %}
@@ -28,19 +37,20 @@
       <option value="">All depots</option>
       {% for d in DEPOTS %}<option {{ 'selected' if args.get('origin_depot') == d }}>{{ d }}</option>{% endfor %}
     </select>
-    <a class="link-btn" href="{{ url_with(url_for('views.export_csv')) }}">{{ icon('export') }} Export</a>
+    {% for k, label in [('from', 'Updated from'), ('to', 'to')] %}
+    <label class="search date">{{ label }} <input type="date" name="{{ k }}" value="{{ args.get(k, '') }}" min="2000-01-01" aria-label="{{ filter_labels[k] }}" onchange="if (!this.value || this.value >= '2000') this.form.submit()"></label>
+    {% endfor %}
     <select class="select" name="sort" aria-label="Sort" onchange="this.form.submit()">
       {% for v, l in [('updated', 'Sort: last update'), ('ref', 'Sort: shipment no.'), ('customer', 'Sort: customer'), ('weight', 'Sort: weight')] %}
       <option value="{{ v }}" {{ 'selected' if args.get('sort', 'updated') == v }}>{{ l }}</option>{% endfor %}
     </select>
-    {% if can_write %}<a class="btn btn-dark" href="{{ url_for('views.shipment_new') }}">{{ icon('plus') }} Add shipment</a>{% endif %}
-  </div>
+</div>
 </form>
 
 <div class="filters">
   <span class="filter-ico">{{ icon('filter') }}</span>
   {% for k, v in active_filters %}
-    <span class="chip">{{ filter_labels[k] }}: {{ STATUS_LABELS.get(v, v|replace('_', ' ')|capitalize) if k == 'status' else v }}<a href="{{ url_with(**{k: None}) }}" title="Remove" aria-label="Remove the filter {{ filter_labels[k] }}">✕</a></span>
+    <span class="chip">{{ filter_labels[k] }}: {{ shown(k, v) }}<a href="{{ url_with(**{k: None}) }}" title="Remove" aria-label="Remove the filter {{ filter_labels[k] }}">✕</a></span>
   {% endfor %}
   {% if active_filters %}<a class="clear" href="{{ url_for('views.shipments') }}">Clear all ({{ active_filters|length }})</a>
   {% else %}<span class="clear">No filters</span>{% endif %}
@@ -75,7 +85,7 @@
       </td>
     </tr>
   {% else %}
-    <tr><td colspan="8" class="empty">No shipments match these filters.</td></tr>
+    <tr><td colspan="8" class="empty">{% if args.get('to') and args.get('from', '') > args['to'] %}The date in "Updated from" is later than the date in "to".{% else %}No shipments match these filters.{% endif %}</td></tr>
   {% endfor %}
   </tbody>
 </table>

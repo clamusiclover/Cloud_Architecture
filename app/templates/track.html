@@ -25,6 +25,7 @@
         <button class="btn btn-dark" type="submit">Show status</button>
       </form>
       {% endif %}
+      <p class="help">Questions? Call <a class="contact" href="tel:{{ config.SUPPORT_PHONE|replace(' ', '') }}">{{ config.SUPPORT_PHONE }}</a> or write to <a class="contact" href="mailto:{{ config.SUPPORT_EMAIL }}">{{ config.SUPPORT_EMAIL }}</a>. Have your parcel number ready.</p>
       <p class="other">Staff? <a href="{{ url_for('auth.login') }}">Sign in</a></p>
     </div>
 {% endblock %}

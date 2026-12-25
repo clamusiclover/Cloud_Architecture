@@ -143,7 +143,7 @@ def test_tc98_only_administrators_see_the_demo_tools(app, client, login_as):
         for url in ("/", "/shipments", "/retry"):
             assert not [t for t in tools if t in operator.get(url).text], url
         assert all(t in client.get("/retry").text for t in tools)
-    assert "Backup list" in operator.get("/retry").text     # the page itself is for operators too
+    assert "Failed updates" in operator.get("/retry").text     # the page itself is for operators too
     assert operator.post("/retry/outage", data={"on": "0"}).status_code == 403
 
 

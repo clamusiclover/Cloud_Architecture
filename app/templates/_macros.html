@@ -25,6 +25,11 @@
 </svg>
 {%- endmacro %}
 
+{% macro search_box(placeholder, value='') -%}
+<div class="search with-btn"><label>{{ icon('search') }}<input name="q" aria-label="Search shipments" placeholder="{{ placeholder }}" value="{{ value }}" autocomplete="off"></label>
+  <button class="btn btn-dark btn-sm" type="submit">Search</button></div>
+{%- endmacro %}
+
 {% macro delta(value, bad_up=False) -%}
 {%- if value is none -%}<span class="pill flat">new</span>{%- else -%}
 {%- set good = (value >= 0) != bad_up -%}

@@ -37,6 +37,9 @@ After=network-online.target
 
 [Service]
 WorkingDirectory=/opt/logitrack
+ExecStartPre=/bin/rm -f /run/logitrack-leaving
+# A server that is shut down says so on /health and works on for 20 s. The ALB needs about 10 s to notice (R14). After a crash it starts again at once.
+ExecStop=/bin/sh -c 'if [ -n "$MAINPID" ]; then touch /run/logitrack-leaving; sleep 20; fi'
 ExecStart=/opt/logitrack/.venv/bin/gunicorn -w 2 --threads 4 --keep-alive 130 --timeout 120 -b 0.0.0.0:80 --access-logfile /var/log/logitrack-access.log --error-logfile /var/log/logitrack-error.log run:app
 Restart=always
 

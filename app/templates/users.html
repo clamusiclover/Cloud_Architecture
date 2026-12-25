@@ -9,6 +9,9 @@
   </div>
   <a class="btn btn-dark" href="{{ url_for('views.user_new') }}">{{ icon('plus') }} Add user</a>
 </div>
+{% if items|selectattr('role', 'equalto', 'admin')|rejectattr('switched_off_at')|list|length == 1 %}
+<p class="flash warn">You are the only administrator. If you lose your phone, nobody can manage the accounts. Add a second administrator for somebody else.</p>
+{% endif %}
 <table class="table">
   <thead><tr><th>Username</th><th>Role</th><th>Account</th><th>Created (Malaysia)</th><th></th></tr></thead>
   <tbody>
