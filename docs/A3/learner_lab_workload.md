@@ -32,12 +32,12 @@ Status key: **In cfn** = in the CloudFormation templates (`cfn/0-kms.yaml` to `c
 
 | Component | Service / size | Qty | Region | ~$/hour | Owner | Status |
 | --- | --- | --- | --- | --- | --- | --- |
-| Web ACL on the ALB | AWS WAF, regional: 1 web ACL + 3 rules (rate limit, Common Rule Set, Known Bad Inputs) = $8/month | 1 | us-east-1 | 0.0110 | M1 | In cfn (stack 4) |
+| Web ACL on the ALB | AWS WAF, regional: 1 web ACL + 4 rules (rate limit, Common Rule Set, Known Bad Inputs, tracking page limit) = $9/month | 1 | us-east-1 | 0.0123 | M1 | In cfn (stack 4) |
 | Customer-managed key for S3, RDS, SQS | KMS CMK, $1/month | 1 | us-east-1 | 0.0014 | M1 | In cfn (stack 0, kept between sessions) |
 | DB master password, read by EC2 through LabRole | Secrets Manager, $0.40/month | 1 | us-east-1 | 0.0006 | M2 | In cfn (stack 2, read in stack 4) |
 | Daily RDS backup plan + vault | AWS Backup, about 1 GB used, $0.095/GB-month | 1 | us-east-1 | 0.0005 | M3 | In cfn (stack 5) |
 | First password of the app's demo users | Secrets Manager, $0.40/month | 1 | us-east-1 | 0.0005 | M2 | In cfn (stack 2, read in stack 4) |
-| **NEW subtotal** | | | | **≈ 0.014** | | |
+| **NEW subtotal** | | | | **≈ 0.015** | | |
 
 ### STRETCH (optional)
 
@@ -56,22 +56,22 @@ The Learner Lab build has no Site-to-Site VPN: the simulated-depot VPN was dropp
 | Scenario | ~$/hour | ~$/day (24 h) | Hours that $50 buys |
 | --- | --- | --- | --- |
 | Core only | 0.100 | 2.39 | ≈ 500 |
-| Core + NEW | 0.114 | 2.73 | ≈ 440 |
-| Core + NEW + STRETCH (everything running) | **0.136** | 3.25 | ≈ 370 |
+| Core + NEW | 0.115 | 2.76 | ≈ 435 |
+| Core + NEW + STRETCH (everything running) | **0.137** | 3.28 | ≈ 365 |
 | Load-test peak: ASG at 3 instances | +0.017 on top | | |
-| **Left up after the session ends** (EC2 stopped; ALB, both RDS instances, WAF and keys still billing) | **≈ 0.096** | **2.30** | ≈ 520 |
+| **Left up after the session ends** (EC2 stopped; ALB, both RDS instances, WAF and keys still billing) | **≈ 0.097** | **2.33** | ≈ 515 |
 
 **Planned spend for the project**
 
 | Session | Hours | Scope | ~Cost |
 | --- | --- | --- | --- |
 | Smoke test | 2 | Core | $0.20 |
-| Build and test NEW services | 2 × 3 | Core + NEW | $0.68 |
-| Build and test the read replica | 3 | Everything | $0.40 |
-| Evidence screenshots + backup demo video | 4 | Everything | $0.54 |
-| Presentation day | 3 | Everything | $0.40 |
+| Build and test NEW services | 2 × 3 | Core + NEW | $0.69 |
+| Build and test the read replica | 3 | Everything | $0.41 |
+| Evidence screenshots + backup demo video | 4 | Everything | $0.55 |
+| Presentation day | 3 | Everything | $0.41 |
 | KMS keys kept between sessions (2 keys × about 2 months) | | | $4.00 |
-| **Planned total** | 18 h of running time | | **≈ $6.20 (12% of $50)** |
+| **Planned total** | 18 h of running time | | **≈ $6.30 (13% of $50)** |
 
 The danger isn't the running cost. It's what stays up when nobody is using it: **forgetting to clean up for one week costs about $16, a third of the budget.** That's what the rules below are for.
 

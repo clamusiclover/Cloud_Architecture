@@ -68,6 +68,11 @@
           <select class="input" id="status" name="status">
             {% for st in s.next_statuses %}<option value="{{ st }}">{{ STATUS_LABELS[st] }}</option>{% endfor %}
           </select></div>
+        <div class="field" id="reason-field"><label for="reason">What is the problem? <span class="help">(only for the status Problem)</span></label>
+          <select class="input" id="reason" name="reason">
+            <option value="">Choose a reason</option>
+            {% for r in PROBLEM_REASONS %}<option>{{ r }}</option>{% endfor %}
+          </select></div>
         <div class="field"><label for="depot">Depot</label>
           <select class="input" id="depot" name="depot">
             {% for d in DEPOTS %}<option {{ 'selected' if d == s.origin_depot }}>{{ d }}</option>{% endfor %}
@@ -75,7 +80,7 @@
         <div class="field"><label for="event_time">Event time <span class="help">(Malaysian time, blank = now)</span></label>
           <input class="input" id="event_time" name="event_time" type="datetime-local" step="1"></div>
         <div class="field"><label for="note">Note</label>
-          <textarea class="input" id="note" name="note" maxlength="255" placeholder="e.g. Loaded on truck TRK-07"></textarea></div>
+          <textarea class="input" id="note" name="note" maxlength="240" placeholder="e.g. Loaded on truck TRK-07"></textarea></div>
         <button class="btn btn-dark" type="submit">{{ icon('check') }} Save milestone</button>
         <p class="help" style="margin:0">Allowed next: {{ s.next_statuses|map('replace', '_', ' ')|join(', ')|lower }}. Invalid transitions are rejected.</p>
       </form>
@@ -100,4 +105,10 @@
   </div>
 </section>
 {% endblock %}
-{% block scripts %}{% if waiting|rejectattr('late')|list %}<script>setTimeout(() => location.reload(), 5000);</script>{% endif %}{% endblock %}
+{% block scripts %}{% if waiting|rejectattr('late')|list %}<script>setTimeout(() => location.reload(), 5000);</script>{% endif %}
+<script>
+// The reason is only asked for a problem. Without JavaScript it is always shown.
+const status = document.getElementById('status'), reason = document.getElementById('reason');
+function askReason() { const on = status.value === 'PROBLEM'; document.getElementById('reason-field').hidden = !on; reason.required = on; }
+if (status) { status.addEventListener('change', askReason); addEventListener('pageshow', askReason); askReason(); }
+</script>{% endblock %}

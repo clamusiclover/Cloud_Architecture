@@ -13,13 +13,12 @@ from flask import current_app, g, has_request_context
 from sqlalchemy.exc import IntegrityError
 from werkzeug.utils import secure_filename
 
-from .models import (DB_DOWN, STATUSES, TRANSITIONS, AppSetting, AuditLog, ImportBatch, Milestone, RejectedRow,
-                     RetryItem, Shipment, db, utcnow)
+from .models import (DB_DOWN, FILE_STATUSES, LOCAL_OFFSET, PROBLEM_REASONS, STATUSES, TRANSITIONS, AppSetting,
+                     AuditLog, ImportBatch, Milestone, RejectedRow, RetryItem, Shipment, db, utcnow)
 
 REF_RE = re.compile(r"^SHP-\d{6}$")
 MAX_NUMBER = 999_999
 LAST_NUMBER = "last_shipment_number"   # row in app_settings: the last number the app gave out
-LOCAL_OFFSET = timedelta(hours=8)  # Malaysian time. Everything is stored in UTC and shown in local time.
 CLOCK_SLACK = timedelta(minutes=5)  # a depot clock may run a little fast or slow
 CSV_COLUMNS = ["shipment_ref", "customer_name", "origin_depot", "destination",
                "category", "weight_kg", "status", "event_time"]
@@ -89,8 +88,8 @@ def parse_time(value, offset=timedelta(0)):
 
 
 def parse_local_time(value):
-    """A time typed on a page (Malaysian time), as UTC."""
-    return parse_time(value, LOCAL_OFFSET)
+    """A time from a person, a depot file or the API (Malaysian time, "+08:00" at the end is allowed), as UTC."""
+    return parse_time(str(value or "").strip().removesuffix("+08:00"), LOCAL_OFFSET)
 
 
 def idempotency_key(ref, status, event_time):
@@ -219,14 +218,18 @@ def check_update(status, depot, note):
         raise ValidationError(f"Unknown depot '{depot}'")
     if len(note or "") > 255:
         raise ValidationError("note must have at most 255 characters")
+    if status == "PROBLEM" and (note or "").split(":")[0] not in PROBLEM_REASONS:
+        raise ValidationError(f"A problem needs a reason: {', '.join(PROBLEM_REASONS)} (at the start of the note)")
     return status, note
 
 
-def is_repeat(shipment, status, depot):
+def is_repeat(shipment, status, depot, note):
     """The same step sent again, e.g. Save clicked twice: nothing new, and not an error."""
     if status != shipment.current_status or not shipment.milestones:
         return False
-    return shipment.milestones[0].depot == depot
+    last = shipment.milestones[0]
+    # A second problem with another reason is news: a parcel that was not delivered can get lost later
+    return last.depot == depot and (status != "PROBLEM" or last.note == note)
 
 
 def check_step(shipment, status, event_time):
@@ -252,7 +255,7 @@ def record_milestone(shipment, status, depot, note=None, event_time=None, source
     existing = Milestone.query.filter_by(idempotency_key=key).first()
     if existing:
         return existing, False
-    if is_repeat(shipment, status, depot):
+    if is_repeat(shipment, status, depot, note):
         return shipment.milestones[0], False
     check_step(shipment, status, event_time)
     m = Milestone(shipment_id=shipment.id, status=status, depot=depot, note=(note or None),
@@ -304,7 +307,7 @@ def send_milestone_to_queue(queue_url, shipment, status, depot, note, event_time
     """Flow 4: check what can be checked now (so the user gets 400/409 at once), then
     put the update on the FIFO queue for the SQS worker. Returns "sent" or "duplicate"."""
     key = idempotency_key(shipment.shipment_ref, status, event_time)
-    if Milestone.query.filter_by(idempotency_key=key).first() or is_repeat(shipment, status, depot):
+    if Milestone.query.filter_by(idempotency_key=key).first() or is_repeat(shipment, status, depot, note):
         return "duplicate"
     check_step(shipment, status, event_time)
     enqueue_milestone(queue_url, shipment.shipment_ref, status, depot, note, event_time, source)
@@ -482,6 +485,10 @@ def reject_queued_row(msg, reason):
     row = msg.get("row_number")
     if not batch or not row or RejectedRow.query.filter_by(batch_id=batch.id, row_number=row).first():
         return
+    try:        # the queue holds UTC, the report shows the row as the depot wrote it
+        msg = dict(msg, event_time=(datetime.fromisoformat(msg["event_time"]) + LOCAL_OFFSET).isoformat())
+    except (KeyError, TypeError, ValueError):
+        pass
     raw = ",".join(str(msg.get(c) or "") for c in CSV_COLUMNS)
     db.session.add(RejectedRow(batch_id=batch.id, row_number=row, raw=raw[:2000], reason=str(reason)[:255]))
     batch.accepted, batch.rejected = batch.accepted - 1, batch.rejected + 1
@@ -505,9 +512,9 @@ def import_csv(file_bytes, filename, depot):
             if not REF_RE.match(ref):
                 raise ValidationError(f"shipment_ref '{ref}' must look like SHP-000123")
             status = row["status"].strip().upper()
-            if status not in STATUSES:
+            if status not in FILE_STATUSES:
                 raise ValidationError(f"unknown status '{status}'")
-            event_time = parse_time(row["event_time"])
+            event_time = parse_local_time(row["event_time"])
             key = idempotency_key(ref, status, event_time)
             if key in seen:
                 raise ValidationError("duplicate row in this file")

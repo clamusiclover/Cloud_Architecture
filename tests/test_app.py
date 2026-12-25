@@ -11,7 +11,7 @@ from sqlalchemy import inspect
 from sqlalchemy.exc import OperationalError
 
 from app import services
-from app.models import ImportBatch, Milestone, RetryItem, Shipment, User, db, utcnow
+from app.models import ImportBatch, Milestone, RetryItem, Shipment, User, db, local_iso, utcnow
 
 SHIP = {"customer_name": "Test Customer", "origin_depot": "DEP-A", "destination": "Ipoh Distribution",
         "category": "Parcel", "weight_kg": "12.5"}
@@ -46,7 +46,7 @@ def test_tc03_invalid_transition_rejected(client):
 
 def test_tc04_duplicate_update_is_idempotent(client):
     ref = make(client)
-    body = {"shipment_ref": ref, "status": "DISPATCHED", "depot": "DEP-A", "event_time": utcnow().isoformat()}
+    body = {"shipment_ref": ref, "status": "DISPATCHED", "depot": "DEP-A", "event_time": local_iso(utcnow())}
     assert client.post("/api/milestones", json=body).status_code == 201
     assert client.post("/api/milestones", json=body).status_code == 200
     assert Milestone.query.filter_by(status="DISPATCHED").count() == 1
@@ -162,11 +162,11 @@ def test_tc57_every_status_link_shows_as_many_shipments_as_its_number(client):
 
     home, page = client.get("/").text, client.get("/shipments").text
     legend = re.findall(r'<a href="([^"]+)">([^<]+)</a><b>(\d+)</b>', home)
-    assert [n for _, _, n in legend] == ["1", "2", "1", "0", "0"]
+    assert [n for _, _, n in legend] == ["1", "2", "1", "0", "0", "0"]
     cards = re.findall(r'<a class="scard[^"]*" href="([^"]+)">\s*<div class="band">([^<]+)</div>\s*'
                        r'<div class="body"><span class="n">(\d+)<', page)
     assert [(label, n) for _, label, n in cards] == [
-        ("Awaiting dispatch", "1"), ("On the way", "3"), ("Arrived at depot", "0"), ("Delivered", "0")]
+        ("Awaiting dispatch", "1"), ("On the way", "3"), ("Arrived at depot", "0"), ("Delivered", "0"), ("Problem", "0")]
     for href, label, number in legend + cards:
         assert listed(href) == int(number), label
     assert "Last update (Malaysia)" in page                       # the times on this page are local
@@ -223,7 +223,7 @@ def test_tc61_same_step_from_many_people_at_once_is_stored_once(app, login_as):
         together.wait()
         answers.append(c.post("/api/milestones", json={
             "shipment_ref": ref, "status": "DISPATCHED", "depot": "DEP-A",
-            "event_time": (start + timedelta(seconds=second)).isoformat()}).status_code)
+            "event_time": local_iso(start + timedelta(seconds=second))}).status_code)
 
     threads = [threading.Thread(target=save, args=(c, i // 2)) for i, c in enumerate(clients)]
     for t in threads:
@@ -272,12 +272,12 @@ def test_tc71_impossible_times_are_refused_and_never_break_the_pages(client, tim
     assert client.get("/").status_code == client.get(f"/shipments/{ref}").status_code == 200
 
 
-def test_tc72_the_time_now_is_accepted_in_both_time_zones(client):
+def test_tc72_the_time_now_is_accepted_on_the_page_and_in_the_api(client):
     now, web, api = utcnow(), make(client), make(client)
     client.post(f"/shipments/{web}/milestones", data={            # typed on the page, in Malaysian time
         "status": "DISPATCHED", "depot": "DEP-A", "event_time": (now + timedelta(hours=8)).isoformat()})
-    r = client.post("/api/milestones", json={                     # UTC, from a depot clock that runs 2 minutes fast
-        "shipment_ref": api, "status": "DISPATCHED", "depot": "DEP-A", "event_time": (now + timedelta(minutes=2)).isoformat()})
+    r = client.post("/api/milestones", json={                     # from a depot clock that runs 2 minutes fast
+        "shipment_ref": api, "status": "DISPATCHED", "depot": "DEP-A", "event_time": local_iso(now + timedelta(minutes=2))})
     assert r.status_code == 201
     assert Milestone.query.filter_by(status="DISPATCHED", event_time=now).count() == 1
 

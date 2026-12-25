@@ -35,7 +35,7 @@ def make_csv(rows, bad, out, start_ref, depot, seed, total=None):
     rows = total or rows
     step = min(420, 18000 // rows)   # seconds between shipments, so that no row is in the future
     rng = random.Random(seed)
-    base = datetime.now(timezone.utc).replace(tzinfo=None, microsecond=0) - timedelta(hours=6)  # UTC, like the app
+    base = datetime.now(timezone(timedelta(hours=8))).replace(tzinfo=None, microsecond=0) - timedelta(hours=6)  # Malaysian time
     data = []
     for i in range(rows):
         ref = f"SHP-{start_ref + i:06d}"

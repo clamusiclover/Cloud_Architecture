@@ -20,11 +20,11 @@ from sqlalchemy.exc import IntegrityError
 from werkzeug.security import check_password_hash, generate_password_hash
 
 from . import services
-from .models import DB_DOWN, ROLES, User, db
+from .models import DB_DOWN, ROLES, User, db, utcnow
 
 bp = Blueprint("auth", __name__)
 
-PUBLIC = {"auth.login", "auth.api_login", "api.health", "static"}
+PUBLIC = {"auth.login", "auth.api_login", "api.health", "static", "views.track"}
 # Still work while the database is down: the update goes to the queue (A2 Section 8.3)
 QUEUE_ONLY = {"views.milestone_add", "api.add_milestone"}
 ROLE_LABELS = {"operator": "Operator", "cs": "Customer service", "admin": "Administrator"}
@@ -56,7 +56,7 @@ def require_login():
     except DB_DOWN:
         db.session.rollback()
         g.db_down = True
-    if g.user and session.get("pw") != password_mark(g.user):
+    if g.user and (g.user.switched_off_at or session.get("pw") != password_mark(g.user)):
         g.user = None
     if g.db_down:
         if request.endpoint in QUEUE_ONLY and uid and session.get("role"):
@@ -95,10 +95,13 @@ def roles(*allowed):
 
 # ---------------------------------------------------------------- sign in / out
 def sign_in(username, password):
+    """Start a session, or raise ValueError with the reason."""
     user = User.query.filter_by(username=str(username or "").strip().lower()).first()
     ok = check_password_hash(user.password_hash if user else _DUMMY_HASH, str(password or ""))
     if not (user and ok):
-        return None
+        raise ValueError("Wrong username or password.")
+    if user.switched_off_at:             # only said to somebody who knows the password
+        raise ValueError("This account is switched off. Ask your administrator.")
     session.clear()
     session["uid"], session["name"], session["role"] = user.id, user.username, user.role
     session["pw"] = password_mark(user)
@@ -117,10 +120,12 @@ def safe_next(target):
 @bp.route("/login", methods=["GET", "POST"])
 def login():
     if request.method == "POST":
-        if sign_in(request.form.get("username"), request.form.get("password")):
+        try:
+            sign_in(request.form.get("username"), request.form.get("password"))
             return redirect(safe_next(request.args.get("next")))
-        flash("Wrong username or password.", "error")
-        return render_template("login.html"), 401
+        except ValueError as exc:
+            flash(str(exc), "error")
+            return render_template("login.html"), 401
     return render_template("login.html")
 
 
@@ -135,9 +140,10 @@ def api_login():
     """Body: {username, password}. Sets the same session cookie as the web page."""
     data = request.get_json(force=True, silent=True)
     data = data if isinstance(data, dict) else {}
-    user = sign_in(data.get("username"), data.get("password"))
-    if not user:
-        return jsonify(error="wrong username or password"), 401
+    try:
+        user = sign_in(data.get("username"), data.get("password"))
+    except ValueError as exc:
+        return jsonify(error=str(exc)), 401
     return jsonify(username=user.username, role=user.role)
 
 
@@ -176,6 +182,17 @@ def save_user(username, role, password, new=False):
         db.session.rollback()
         raise ValueError(f"Username '{username}' is already taken.")
     return user
+
+
+def switch_account(user, on):
+    """Somebody whose account is off cannot sign in, and is signed out with their next click.
+    Nothing is deleted, so the history and the audit log keep their name."""
+    if on == (user.switched_off_at is None):
+        return
+    before, after = ("off", "on") if on else ("on", "off")
+    services.write_audit("user", f"user:{user.username}", {"account": before}, {"account": after})
+    user.switched_off_at = None if on else utcnow()
+    db.session.commit()
 
 
 def seed_users():

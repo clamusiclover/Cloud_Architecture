@@ -158,27 +158,27 @@ Resources:
       Code:
         # Same stateless rules as app/services.py import_csv. Rules that need the database
         # (status transitions, "already recorded") are applied by the queue consumer.
+        # Files use Malaysian time, the messages on the queue use UTC. At most 4096 characters.
         ZipFile: |
           import csv, io, json, os, re, urllib.parse
           from datetime import datetime, timedelta
           import boto3
           s3, sqs = boto3.client("s3"), boto3.client("sqs")
           Q = os.environ["QUEUE_URL"]
-          COLS = ["shipment_ref", "customer_name", "origin_depot", "destination",
-                  "category", "weight_kg", "status", "event_time"]
+          COLS = "shipment_ref customer_name origin_depot destination category weight_kg status event_time".split()
           STATUSES = {"CREATED", "DISPATCHED", "IN_TRANSIT", "ARRIVED", "DELIVERED"}
           DEPOTS = {"DEP-A", "DEP-B", "DEP-C", "HQ-CENTRAL"}
           CATEGORIES = {"Parcel", "Pallet", "Container", "Cold chain", "Bulky"}
           REF = re.compile(r"^SHP-\d{6}$")
-          FMTS = ("%Y-%m-%dT%H:%M:%S", "%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M", "%Y-%m-%d %H:%M")
 
           def parse_time(v):
-              for f in FMTS:
+              t = v.replace(" ", "T").removesuffix("+08:00")
+              for f in "%Y-%m-%dT%H:%M:%S", "%Y-%m-%dT%H:%M":
                   try:
-                      return datetime.strptime(v, f)
+                      return datetime.strptime(t, f)
                   except ValueError:
                       pass
-              raise ValueError(f"event_time '{v}' is not ISO format (YYYY-MM-DDTHH:MM:SS)")
+              raise ValueError(f"event_time '{v}' is not like 2026-11-28T09:15:00")
 
           def check(r, seen):
               ref = r["shipment_ref"].upper()
@@ -188,14 +188,15 @@ Resources:
               if status not in STATUSES:
                   raise ValueError(f"unknown status '{status}'")
               t = parse_time(r["event_time"])
-              if t.year < 2000 or t > datetime.utcnow() + timedelta(minutes=5):
+              if t.year < 2000 or t > datetime.utcnow() + timedelta(hours=8, minutes=5):
                   raise ValueError(f"event_time '{t}' is before 2000 or in the future")
+              t -= timedelta(hours=8)  # to UTC
               key = f"{ref}:{status}:{t:%Y%m%dT%H%M%S}"
               if key in seen:
                   raise ValueError("duplicate row in this file")
               for c in COLS[1:6]:
                   if not 0 < len(r[c]) <= 120:
-                      raise ValueError(f"{c} is required, at most 120 characters")
+                      raise ValueError(f"{c} needs 1 to 120 characters")
               for c, known in ("origin_depot", DEPOTS), ("category", CATEGORIES):
                   if r[c] not in known:
                       raise ValueError(f"unknown {c} '{r[c]}'")

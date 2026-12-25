@@ -21,6 +21,7 @@
       <div class="field"><label for="password">Password</label>
         <input class="input" id="password" name="password" type="password" required autocomplete="current-password"></div>
       <button class="btn btn-dark" type="submit">Sign in</button>
+      <p class="other">Waiting for a parcel? <a href="{{ url_for('views.track') }}">Track my parcel</a></p>
       <p class="help">Proof of concept with synthetic data only.</p>
     </form>
   </main>

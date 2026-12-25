@@ -73,11 +73,12 @@ def add_milestone():
     """Body: {shipment_ref, status, depot, note?, event_time?}.
 
     201 recorded, 200 duplicate (idempotent), 202 sent to SQS (flow 4), held in SQS while the
-    database is down or queued for retry, 400/409 invalid. Times are in UTC.
+    database is down or queued for retry, 400/409 invalid. Times are in Malaysian time.
+    A PROBLEM needs a note that starts with its reason, e.g. "Lost" or "Damaged: box is wet".
     """
     try:
         data = json_body()
-        event_time = services.parse_time(data["event_time"]) if data.get("event_time") else None
+        event_time = services.parse_local_time(data["event_time"]) if data.get("event_time") else None
         result = services.submit_milestone(data.get("shipment_ref", ""), data.get("status"),
                                            data.get("depot"), data.get("note"), event_time, source="api")
         code = {"recorded": 201, "duplicate": 200, "sent": 202, "held": 202, "queued": 202}[result]

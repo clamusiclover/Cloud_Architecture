@@ -67,6 +67,7 @@ cfn-lint cfn/*.yaml
 - gunicorn and the ALB wait up to 120 seconds. If S3 cannot be reached, the Import page saves the file directly. With 1,500 rows that is about 13,000 database calls, which can take longer than gunicorn's normal 30 seconds.
 - `SECRET_KEY` signs the login cookies and must be the same on every instance, because the ALB sends one user's requests to any of them. The boot script derives it from the shared DB password, so nothing extra has to be stored.
 - The ALB has an AWS WAF web ACL. The Common Rule Set's 8 KB body-size rule is set to *count*, because the Import page accepts CSV uploads up to 2 MB. Health checks don't pass through WAF.
+- The customer tracking page `/track` needs no sign-in, so WAF gives it its own limit: one address can send 100 requests to it in 5 minutes, then gets 403 for a while. This stops somebody from trying many numbers or names. The other pages keep the normal limit.
 - AWS Backup assumes `LabRole`. If backup jobs fail with an IAM or "role cannot be assumed" error, the Lab doesn't let Backup use LabRole: redeploy with `ENABLE_BACKUP=false` and rely on the RDS automated backups plus a manual snapshot.
 
 ## Changes to shared decisions (flagged for the group)
@@ -80,10 +81,11 @@ cfn-lint cfn/*.yaml
    "idempotency_key": "SHP-000500:DISPATCHED:20261128T024658",
    "batch": "depot_A_batch.csv", "row_number": 3}
   ```
+- **Times.** `event_time` in a depot file is Malaysian time. The Lambda changes it to UTC, so messages on the queue are always in UTC, 8 hours behind the file.
 - The Lambda applies the rules that don't need the database (columns, ref format, status, time, depot, category, weight, duplicates within the file). Transition rules and "already recorded" are checked by the queue consumer.
 
 - **Batch report (R7).** After the rows, the Lambda writes a report for every file, `rejected/<file>.report.json` if a row was rejected and `processed/<file>.report.json` if not. It then sends `{"report": "<key>", "batch": "<file>", "uploaded_at": "<time>"}` to the queue. The worker saves the report in `import_batches` and `rejected_rows` for the Import page, because the Lambda cannot reach the database.
-- **Inline code limit.** The Lambda code is just under the 4,096 characters that TC15 allows. Longer code would have to move to a zip file in S3.
+- **Inline code limit.** The Lambda code is exactly at the 4,096 characters that TC15 allows. Longer code would have to move to a zip file in S3.
 - **Auto Scaling uses EC2 health checks, not ELB.** `/health` answers 503 when the database is down. With ELB checks, every server would be replaced during a database outage, just when they must keep accepting updates into the queue (R15). When all targets are unhealthy, the ALB still sends requests to them. A server that stops or is terminated is still replaced. One whose app hangs is only taken out of the load balancer, and the `unhealthy-hosts` alarm emails.
 
 ## SQS worker (flows 3, 4, 5 and 6)
@@ -132,8 +134,8 @@ The VPN alarm in A2 is not built, because the lab has no VPN.
 
 Do this when the `dlq-not-empty` or `dlq-new-failure` alarm emails, and check the dead-letter queue once a day (A2, Table 28). A message stays there for up to 14 days.
 
-1. **Read the message.** In the SQS console, open `logistics-poc-status-updates-dlq.fifo`, choose **Send and receive messages**, then **Poll for messages**. The body shows the shipment, the status and the time. The reason is in the CloudWatch log group `/logistics-poc/app`, in the stream that ends in `sqs-worker`.
-2. **Fix the cause.** For example, row 28 of the sample file says DELIVERED for a shipment that is still DISPATCHED. As `operator1`, record the missing ARRIVED step, with the time when it really happened. Do not leave the time empty: an update cannot be earlier than the one before it, so DELIVERED would be refused again.
+1. **Read the message.** In the SQS console, open `logistics-poc-status-updates-dlq.fifo`, choose **Send and receive messages**, then **Poll for messages**. The body shows the shipment, the status and the time. This time is in UTC, so add 8 hours for Malaysian time. The reason is in the CloudWatch log group `/logistics-poc/app`, in the stream that ends in `sqs-worker`.
+2. **Fix the cause.** For example, row 28 of the sample file says DELIVERED for a shipment that is still DISPATCHED. As `operator1`, record the missing ARRIVED step, with the time when it really happened (Malaysian time). Do not leave the time empty: an update cannot be earlier than the one before it, so DELIVERED would be refused again.
 3. **Move the messages back.** Choose **Start DLQ redrive**, or run:
    ```bash
    aws sqs start-message-move-task --source-arn arn:aws:sqs:us-east-1:$(aws sts get-caller-identity --query Account --output text):logistics-poc-status-updates-dlq.fifo

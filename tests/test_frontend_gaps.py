@@ -234,8 +234,8 @@ def test_tc47_pages_use_malaysian_time_and_store_utc(client):
     assert typed.strftime("%d %b %Y, %H:%M") in page and "Malaysian time, blank = now" in page
     assert typed.strftime("%d %b %Y, %H:%M") in client.get("/audit").get_data(as_text=True)
     assert "+08:00" in client.get("/shipments/export.csv").get_data(as_text=True)
-    api = client.get(f"/api/shipments/{ref}").get_json()["history"]                               # the API stays in UTC
-    assert m.event_time.isoformat() in [h["event_time"] for h in api]
+    api = client.get(f"/api/shipments/{ref}").get_json()["history"]
+    assert typed.isoformat() + "+08:00" in [h["event_time"] for h in api]
 
 
 def test_tc48_dashboard_counts_by_malaysian_day(client):
@@ -251,7 +251,7 @@ def test_tc49_a_repeated_save_is_a_duplicate_not_a_failure(client, queued):  # n
     page = client.post(f"/shipments/{REF}/milestones", data={"status": "DISPATCHED", "depot": "DEP-A"},
                        follow_redirects=True).get_data(as_text=True)
     assert "Dispatched, queued" in page and "Save milestone" not in page      # nothing left to press
-    late = (utcnow() + timedelta(minutes=1)).replace(second=5).isoformat()
+    late = (utcnow() + timedelta(hours=8, minutes=1)).replace(second=5).isoformat()
     client.post("/api/milestones", json={"shipment_ref": REF, "status": "DISPATCHED", "depot": "DEP-A", "event_time": late})
     assert len(queued.sent) == 2
     stats = poll(queued)

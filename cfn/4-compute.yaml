@@ -294,6 +294,25 @@ Resources:
             SampledRequestsEnabled: true
             CloudWatchMetricsEnabled: true
             MetricName: aws-known-bad-inputs
+        # The tracking page needs no sign-in. This stops somebody who tries many names or numbers (A2 Section 8.4).
+        - Name: tracking-page-limit
+          Priority: 3
+          Action: { Block: {} }
+          Statement:
+            RateBasedStatement:
+              Limit: 100                            # per IP address in 5 minutes
+              AggregateKeyType: IP
+              ScopeDownStatement:
+                ByteMatchStatement:
+                  FieldToMatch: { UriPath: {} }
+                  PositionalConstraint: STARTS_WITH
+                  SearchString: /track
+                  TextTransformations:
+                    - { Priority: 0, Type: URL_DECODE }   # %74rack is the same page
+          VisibilityConfig:
+            SampledRequestsEnabled: true
+            CloudWatchMetricsEnabled: true
+            MetricName: tracking-page-limit
       Tags:
         - { Key: Project, Value: CT141-S04 }
         - { Key: Owner, Value: !Ref Owner }

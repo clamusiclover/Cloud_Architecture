@@ -8,7 +8,7 @@ from datetime import timedelta
 
 from flask import Flask, g, jsonify, render_template, request
 
-from .models import DB_DOWN, db, one_server_at_a_time
+from .models import DB_DOWN, add_new_columns, db, one_server_at_a_time
 
 
 def create_app(test_config=None):
@@ -53,6 +53,7 @@ def create_app(test_config=None):
         try:
             with one_server_at_a_time():
                 db.create_all()
+                add_new_columns()
             app.extensions["tables_ready"] = True
         except DB_DOWN as exc:
             db.session.rollback()
@@ -71,6 +72,8 @@ def create_app(test_config=None):
         g.db_down = True
         if auth.is_api():
             return jsonify(error="the database is not available, nothing was saved, try again later"), 503
+        if request.endpoint == "views.track":
+            return render_template("track.html", unavailable=True), 503
         return render_template("unavailable.html", saved=False), 503
 
     for error in (*DB_DOWN, services.DatabaseDown):

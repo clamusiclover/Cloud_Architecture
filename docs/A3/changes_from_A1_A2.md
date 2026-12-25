@@ -1,0 +1,25 @@
+# What A3 does differently from A1 and A2
+
+The group decided these points on 25 December 2026, after the first lab tests. A1 and A2 are already submitted, so they stay as they are. The A3 report should name each point with its reason.
+
+| Point | A1 and A2 | A3 | Why | Tests |
+| --- | --- | --- | --- | --- |
+| Status **Problem** | A1 Figure 2 has five statuses, from CREATED to DELIVERED | A sixth status, `PROBLEM`, with a required reason: Lost, Damaged, Returned or Not delivered | With five statuses, a lost parcel stays "In transit" forever, and customer service cannot see why | TC95 to TC97, L28 |
+| Customer tracking page (R10) | A1: "Could". A2 Section 8.4 describes it, and A2 marks it design-only | Built, at `/track` | Customers ask for their status by phone or email today (A1 Table 2) | TC99 to TC102, L25, L26 |
+| Malaysian time | No time zone is named | Pages, depot files and the API use Malaysian time. The database and the queue use UTC | Depot staff write the time on their own clock. One rule prevents mistakes of 8 hours | TC47, TC72, TC89 to TC91, L28 |
+| Staff accounts (R19) | A2 uses Amazon Cognito | The app has its own accounts. An administrator adds them, sets passwords and switches them off. There is no sign-up and no "forgot password" | The Learner Lab does not offer Cognito, and only staff need an account | TC76 to TC81, TC92 to TC94, L27 |
+| Demo tools | Not mentioned | Failure injection and the demo script are only for administrators | They are for the demonstration. An operator should not see them during normal work | TC98 |
+
+## The status Problem
+
+- It can follow CREATED, DISPATCHED, IN_TRANSIT and ARRIVED. DELIVERED stays final.
+- After a problem, the parcel can go on with DISPATCHED (sent again) or ARRIVED (found, or back at a depot). It cannot go straight to DELIVERED.
+- The five statuses of A1 and the steps between them did not change, so R4 is still tested against Figure 2.
+- Depot files keep the five statuses, because they have no column for a reason. A problem is recorded on the page of the shipment or through the API.
+
+## The tracking page
+
+- It follows A2 Section 8.4: the parcel number plus one more detail (the customer name), only the latest status, and never the name or phone number (R29).
+- A2 planned Cognito and ElastiCache for R10. The page needs neither. Customers have no accounts, and one more database lookup per visit is small next to the 500 updates a minute that L24 tested.
+- The only change on AWS is one more WAF rule on the load balancer, about $1 a month. One address can send 100 requests to this page in 5 minutes.
+- Known limits: the lab runs on HTTP, so the name is not encrypted on the way. Somebody who knows both the number and the name can see the status. Customers who share one internet address also share the limit.

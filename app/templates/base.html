@@ -41,9 +41,9 @@
       </form>
       <span class="today">Today, {{ today|local('%a %d %b') }}</span>
       <div class="right">
-        {% if outage %}<a class="outage-badge" href="{{ url_for('views.retry_page') }}">Simulated outage ON</a>{% endif %}
-        {% if can_write %}<a class="icon-btn" href="{{ url_for('views.retry_page') }}" title="Settings &amp; failure injection">{{ icon('settings') }}</a>
-        <a class="icon-btn" href="{{ url_for('views.retry_page') }}" title="Pending retries">{{ icon('bell') }}
+        {% if outage and is_admin %}<a class="outage-badge" href="{{ url_for('views.retry_page') }}">Simulated outage ON</a>{% endif %}
+        {% if is_admin %}<a class="icon-btn" href="{{ url_for('views.retry_page') }}" title="Settings &amp; failure injection">{{ icon('settings') }}</a>{% endif %}
+        {% if can_write %}<a class="icon-btn" href="{{ url_for('views.retry_page') }}" title="Pending retries">{{ icon('bell') }}
           {% if pending_count %}<span class="dot">{{ pending_count }}</span>{% endif %}</a>{% endif %}
         <div class="avatar" aria-hidden="true">{{ user.username[:2]|upper }}</div>
         <div class="who">{{ user.username }}<span>{{ ROLE_LABELS[user.role] }}</span></div>

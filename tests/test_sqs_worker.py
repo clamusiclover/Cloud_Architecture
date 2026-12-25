@@ -7,7 +7,7 @@ import types
 import pytest
 
 from app import services, sqs_worker
-from app.models import ImportBatch, Milestone, Shipment
+from app.models import ImportBatch, Milestone, Shipment, local_iso
 
 ROW = {"shipment_ref": "SHP-000900", "customer_name": "Test Customer", "origin_depot": "DEP-A",
        "destination": "Ipoh Distribution", "category": "Parcel", "weight_kg": "12.5", "batch": "test.csv"}
@@ -212,7 +212,7 @@ def test_tc16_api_milestone_goes_through_sqs(client, queued):
     r = client.post("/api/milestones", json={"shipment_ref": "SHP-000900", "status": "DISPATCHED",
                                               "depot": "DEP-A", "event_time": "2026-11-28T09:00:00"})
     assert r.status_code == 202 and r.get_json() == {"result": "sent"}
-    assert queued.sent == [{"group": "SHP-000900", "dedup": "SHP-000900:DISPATCHED:20261128T090000"}]
+    assert queued.sent == [{"group": "SHP-000900", "dedup": "SHP-000900:DISPATCHED:20261128T010000"}]     # UTC
     assert Shipment.query.filter_by(shipment_ref="SHP-000900").one().current_status == "CREATED"  # not yet
 
     assert poll(queued)["recorded"] == 1                          # the worker applies it
@@ -227,7 +227,7 @@ def test_tc17_flow4_rejects_bad_updates_before_queueing(client, queued):
     unknown = client.post("/api/milestones", json={"shipment_ref": "SHP-000900", "status": "DISPATCHED",
                                                   "depot": "NOWHERE"})
     assert unknown.status_code == 400
-    created_key = Milestone.query.one().event_time.isoformat(timespec="seconds")
+    created_key = local_iso(Milestone.query.one().event_time)
     dup = client.post("/api/milestones", json={"shipment_ref": "SHP-000900", "status": "CREATED",
                                               "depot": "DEP-A", "event_time": created_key})
     assert dup.status_code == 200 and dup.get_json() == {"result": "duplicate"}

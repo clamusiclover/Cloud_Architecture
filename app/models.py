@@ -1,13 +1,17 @@
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from flask_sqlalchemy import SQLAlchemy
-from sqlalchemy import event, text
+from sqlalchemy import event, inspect, text
 from sqlalchemy.exc import InterfaceError, OperationalError
 
 db = SQLAlchemy()
 
-STATUSES = ["CREATED", "DISPATCHED", "IN_TRANSIT", "ARRIVED", "DELIVERED"]
+STATUSES = ["CREATED", "DISPATCHED", "IN_TRANSIT", "ARRIVED", "DELIVERED", "PROBLEM"]
+# A problem needs a reason, and it is the first word(s) of the note. Depot files have no column for it,
+# so they can only use the five statuses of A1 Figure 2.
+PROBLEM_REASONS = ["Lost", "Damaged", "Returned", "Not delivered"]
+FILE_STATUSES = [s for s in STATUSES if s != "PROBLEM"]
 
 # What SQLAlchemy raises when the database cannot be reached
 DB_DOWN = (OperationalError, InterfaceError)
@@ -16,12 +20,15 @@ ROLES = ["operator", "cs", "admin"]
 
 # Allowed status transitions (a shipment can arrive at a depot and be dispatched onward).
 TRANSITIONS = {
-    "CREATED": {"DISPATCHED"},
-    "DISPATCHED": {"IN_TRANSIT", "ARRIVED"},
-    "IN_TRANSIT": {"ARRIVED"},
-    "ARRIVED": {"DISPATCHED", "DELIVERED"},
+    "CREATED": {"DISPATCHED", "PROBLEM"},
+    "DISPATCHED": {"IN_TRANSIT", "ARRIVED", "PROBLEM"},
+    "IN_TRANSIT": {"ARRIVED", "PROBLEM"},
+    "ARRIVED": {"DISPATCHED", "DELIVERED", "PROBLEM"},
     "DELIVERED": set(),
+    "PROBLEM": {"DISPATCHED", "ARRIVED", "PROBLEM"},   # found or sent again, or the reason changes
 }
+
+LOCAL_OFFSET = timedelta(hours=8)  # Malaysian time. Only the database, the queue and the audit log hold UTC.
 
 
 @contextmanager
@@ -39,9 +46,21 @@ def one_server_at_a_time():
             conn.execute(text("SELECT RELEASE_LOCK(CONCAT('setup-', DATABASE()))"))
 
 
+def add_new_columns():
+    """create_all() makes missing tables but never changes one that exists, like the users table on AWS."""
+    if "switched_off_at" not in {c["name"] for c in inspect(db.engine).get_columns("users")}:
+        with db.engine.begin() as conn:
+            conn.execute(text("ALTER TABLE users ADD COLUMN switched_off_at DATETIME"))
+
+
 def utcnow():
     # Whole seconds: MySQL DATETIME rounds fractions, which would break idempotency keys and retries.
     return datetime.now(timezone.utc).replace(microsecond=0, tzinfo=None)
+
+
+def local_iso(value):
+    """A stored UTC time as text in Malaysian time, for the API and the exported file."""
+    return (value + LOCAL_OFFSET).isoformat(timespec="seconds") + "+08:00"
 
 
 class Shipment(db.Model):
@@ -81,7 +100,7 @@ class Shipment(db.Model):
             "category": self.category,
             "weight_kg": float(self.weight_kg),
             "current_status": self.current_status,
-            "updated_at": self.updated_at.isoformat(),
+            "updated_at": local_iso(self.updated_at),
         }
         if history:
             d["history"] = [m.to_dict() for m in self.milestones]
@@ -106,7 +125,7 @@ class Milestone(db.Model):
             "status": self.status,
             "depot": self.depot,
             "note": self.note,
-            "event_time": self.event_time.isoformat(),
+            "event_time": local_iso(self.event_time),
             "source": self.source,
         }
 
@@ -153,6 +172,7 @@ class User(db.Model):
     password_hash = db.Column(db.String(255), nullable=False)
     role = db.Column(db.String(10), nullable=False)  # operator | cs | admin
     created_at = db.Column(db.DateTime, nullable=False, default=utcnow)
+    switched_off_at = db.Column(db.DateTime)         # empty = the person can sign in
 
 
 class AuditLog(db.Model):

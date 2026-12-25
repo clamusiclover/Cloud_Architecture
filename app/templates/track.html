@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Track my parcel · LogiTrack</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+</head>
+<body class="login-page">
+  <main class="login-box">
+    <div class="card">
+      <h1>Track my parcel</h1>
+      {% if unavailable %}
+      <p class="flash warn" role="alert" style="margin:0">Tracking is not available right now. Please try again in a few minutes.</p>
+      <a class="btn btn-dark" href="{{ url_for('views.track') }}">Try again</a>
+      {% elif ref %}
+      <div class="track-result" role="status">
+        <p class="help">{{ ref }}</p>
+        <h2>{{ title }}</h2>
+        <p>{{ text }}</p>
+        <p class="help">Since {{ since|local }} (Malaysian time)</p>
+      </div>
+      <a class="btn btn-dark" href="{{ url_for('views.track') }}">Track another parcel</a>
+      {% else %}
+      <p class="sub">Type the parcel number and the name the parcel was sent for.</p>
+      {% if not_found %}<p class="flash error" role="alert" style="margin:0">We cannot find this parcel. Check the number and the name.</p>{% endif %}
+      <form method="post" class="grid" style="gap:16px">
+        <div class="field"><label for="ref">Parcel number</label>
+          <input class="input" id="ref" name="ref" required maxlength="20" autocomplete="off" autocapitalize="characters" autofocus placeholder="e.g. SHP-000123" value="{{ request.form.get('ref', '') }}"></div>
+        <div class="field"><label for="name">Customer name</label>
+          <input class="input" id="name" name="name" required maxlength="120" autocomplete="name" value="{{ request.form.get('name', '') }}"></div>
+        <button class="btn btn-dark" type="submit">Show status</button>
+      </form>
+      {% endif %}
+      <p class="other">Staff? <a href="{{ url_for('auth.login') }}">Sign in</a></p>
+    </div>
+  </main>
+</body>
+</html>

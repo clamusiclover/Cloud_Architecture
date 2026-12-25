@@ -8,22 +8,31 @@ from flask import (Blueprint, Response, abort, current_app, flash, g, jsonify, r
 from sqlalchemy import func, or_
 
 from . import services
-from .auth import MIN_PASSWORD, is_api, password_mark, roles, save_user
-from .models import (DB_DOWN, ROLES, STATUSES, AuditLog, ImportBatch, Milestone, RejectedRow, RetryItem, Shipment,
-                     User, db, utcnow)
+from .auth import MIN_PASSWORD, is_api, password_mark, roles, save_user, switch_account
+from .models import (DB_DOWN, FILE_STATUSES, PROBLEM_REASONS, ROLES, STATUSES, AuditLog, ImportBatch, Milestone,
+                     RejectedRow, RetryItem, Shipment, User, db, local_iso, utcnow)
 
 bp = Blueprint("views", __name__)
 PAGE_SIZE = 10
 
 STATUS_LABELS = {
     "CREATED": "Created", "DISPATCHED": "Dispatched", "IN_TRANSIT": "In transit",
-    "ARRIVED": "Arrived", "DELIVERED": "Delivered",
+    "ARRIVED": "Arrived", "DELIVERED": "Delivered", "PROBLEM": "Problem",
+}
+# All that a customer sees on the tracking page (R10): never a depot, a reason, a name or a phone number (R29)
+CUSTOMER_STATUS = {
+    "CREATED": ("Getting ready", "We have the details of your parcel. It has not left yet."),
+    "DISPATCHED": ("On the way", "Your parcel has left the depot."),
+    "IN_TRANSIT": ("On the way", "Your parcel is on the road."),
+    "ARRIVED": ("At a depot", "Your parcel has arrived at one of our depots and is waiting for the next step."),
+    "DELIVERED": ("Delivered", "Your parcel has been delivered."),
+    "PROBLEM": ("There is a problem", "Please contact our customer service and give them the parcel number."),
 }
 # A filter that covers two statuses: everything that has left one depot and not reached the next
 STATUS_GROUPS = {"ON_THE_WAY": ["DISPATCHED", "IN_TRANSIT"]}
 STATUS_COLORS = {
     "CREATED": "#7C8CF8", "DISPATCHED": "#F2995E", "IN_TRANSIT": "#F6CD55",
-    "ARRIVED": "#F27B7B", "DELIVERED": "#5BD88A",
+    "ARRIVED": "#F27B7B", "DELIVERED": "#5BD88A", "PROBLEM": "#2F3036",
 }
 
 
@@ -41,6 +50,7 @@ def inject_globals():
         return {"outage": False, "pending_count": 0, "today": utcnow(), "STATUS_LABELS": STATUS_LABELS}
     return {
         "STATUS_LABELS": STATUS_LABELS, "STATUS_COLORS": STATUS_COLORS, "STATUSES": STATUSES,
+        "FILE_STATUSES": FILE_STATUSES, "PROBLEM_REASONS": PROBLEM_REASONS,
         "DEPOTS": current_app.config["DEPOTS"], "CATEGORIES": current_app.config["CATEGORIES"],
         "today": utcnow(), "outage": services.outage_enabled(),
         "pending_count": RetryItem.query.filter_by(state="PENDING").count(),
@@ -132,6 +142,28 @@ def dashboard():
                            failed_retry=RetryItem.query.filter_by(state="FAILED").count() + (queue.get("dead") or 0))
 
 
+# ------------------------------------------------------------------ parcel tracking for customers (R10, no sign-in)
+def plain(name):
+    """Capital letters and extra spaces do not matter in a name."""
+    return " ".join(name.split()).casefold()
+
+
+@bp.route("/track", methods=["GET", "POST"])
+def track():
+    """The customer gives the parcel number and the customer name (A2 Section 8.4). A wrong number and a wrong
+    name get the same answer, so nobody learns which numbers exist. WAF limits how often one address can try."""
+    if g.db_down:
+        raise services.DatabaseDown("tracking")
+    if request.method == "GET":
+        return render_template("track.html")
+    ref = request.form.get("ref", "").strip().upper()
+    shipment = Shipment.query.filter_by(shipment_ref=ref).first()
+    if not shipment or plain(request.form.get("name", "")) != plain(shipment.customer_name):
+        return render_template("track.html", not_found=True), 404
+    title, text = CUSTOMER_STATUS[shipment.current_status]
+    return render_template("track.html", ref=ref, title=title, text=text, since=shipment.milestones[0].event_time)
+
+
 # ------------------------------------------------------------------ shipment list
 def filtered_shipments():
     q = Shipment.query
@@ -179,6 +211,8 @@ def shipments():
          "delta": ms_delta(["ARRIVED"]), "cls": "c-yellow"},
         {"key": "DELIVERED", "label": "Delivered", "value": by_status.get("DELIVERED", 0),
          "delta": ms_delta(["DELIVERED"]), "cls": "c-green"},
+        {"key": "PROBLEM", "label": "Problem", "value": by_status.get("PROBLEM", 0),
+         "delta": ms_delta(["PROBLEM"]), "cls": "c-dark", "bad_up": True},
     ]
     active_filters = [(k, request.args[k]) for k in ("status", "category", "origin_depot", "q") if request.args.get(k)]
     return render_template("shipments.html", items=items, total=total, page=page, pages=pages,
@@ -193,7 +227,7 @@ def export_csv():
                 "weight_kg", "current_status", "updated_at"])
     for s in filtered_shipments().all():
         w.writerow([s.shipment_ref, s.customer_name, s.origin_depot, s.destination, s.category,
-                    s.weight_kg, s.current_status, local_time(s.updated_at, "%Y-%m-%dT%H:%M:%S+08:00")])
+                    s.weight_kg, s.current_status, local_iso(s.updated_at)])
     return Response(buf.getvalue(), mimetype="text/csv",
                     headers={"Content-Disposition": "attachment; filename=shipments.csv"})
 
@@ -276,8 +310,10 @@ def shipment_detail(ref):
 def milestone_add(ref):
     try:
         event_time = services.parse_local_time(request.form["event_time"]) if request.form.get("event_time") else utcnow()
-        result = services.submit_milestone(ref, request.form.get("status"), request.form.get("depot"),
-                                           request.form.get("note"), event_time)
+        note = request.form.get("note", "").strip()
+        if request.form.get("status") == "PROBLEM":
+            note = ": ".join(filter(None, [request.form.get("reason"), note]))
+        result = services.submit_milestone(ref, request.form.get("status"), request.form.get("depot"), note, event_time)
         if result in ("sent", "held"):
             status = request.form["status"].strip().upper()
             session["waiting"] = (session.get("waiting", []) + [
@@ -421,6 +457,18 @@ def user_edit(username):
             flash(str(exc), "error")
     form = request.form if request.method == "POST" else {"role": account.role}
     return render_template("user_form.html", account=account, form=form, ROLES=ROLES, min_password=MIN_PASSWORD)
+
+
+@bp.route("/users/<username>/switch", methods=["POST"])
+@roles("admin")
+def user_switch(username):
+    account, on = User.query.filter_by(username=username).first_or_404(), request.form.get("on") == "1"
+    if account.id == g.user.id:         # so there is always one administrator left
+        flash("You cannot switch off your own account. Ask another administrator.", "error")
+    else:
+        switch_account(account, on)
+        flash(f"{username} can sign in again." if on else f"{username} is switched off and cannot sign in.", "ok")
+    return redirect(url_for("views.users"))
 
 
 # ------------------------------------------------------------------ audit log

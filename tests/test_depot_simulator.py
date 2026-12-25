@@ -1,12 +1,11 @@
 """The simulator behind lab tests L23 (largest batch) and L24 (busy period)."""
 import csv
 import threading
-from datetime import datetime, timezone
 
 from werkzeug.serving import make_server
 
 from app import auth, services
-from app.models import Shipment
+from app.models import Shipment, local_iso, utcnow
 from scripts import depot_simulator as sim
 
 
@@ -15,7 +14,7 @@ def test_tc51_largest_batch_has_exactly_1500_valid_rows(app, tmp_path):
     sim.make_csv(20, 0, path, 10000, "DEP-A", 7, total=1500)
     rows = list(csv.DictReader(open(path, encoding="utf-8")))
     assert len(rows) == 1500
-    assert max(r["event_time"] for r in rows) < datetime.now(timezone.utc).isoformat()
+    assert max(r["event_time"] for r in rows) < local_iso(utcnow())
     batch = services.import_csv(path.read_bytes(), "big.csv", "DEP-A")
     assert (batch.accepted, batch.rejected) == (1500, 0)
 

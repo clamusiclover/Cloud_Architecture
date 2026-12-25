@@ -19,17 +19,19 @@
 </section>
 <h2 style="font-size:16px;margin:0 0 12px">Backup list</h2>
 {% endif %}
-<section class="grid status-cards">
+<section class="grid status-cards{{ ' three' if not is_admin }}">
   <div class="scard c-yellow"><div class="band">Pending</div><div class="body"><span class="n">{{ counts.get('PENDING', 0) }}</span><span class="meta">waiting for next attempt</span></div></div>
   <div class="scard c-green"><div class="band">Replayed</div><div class="body"><span class="n">{{ counts.get('DONE', 0) }}</span><span class="meta">written after retry</span></div></div>
   <div class="scard c-orange"><div class="band">Failed (dead letter)</div><div class="body"><span class="n">{{ counts.get('FAILED', 0) }}</span><span class="meta">after {{ max_attempts }} attempts or invalid</span></div></div>
+  {% if is_admin %}
   <div class="card switch-row" style="border-radius:18px">
     <div><b>Failure injection</b><div class="help">Simulate a database outage for the recovery demo.</div></div>
-    {% if is_admin %}<form method="post" action="{{ url_for('views.retry_outage') }}">
+    <form method="post" action="{{ url_for('views.retry_outage') }}">
       <input type="hidden" name="on" value="{{ '0' if outage else '1' }}">
       <button class="btn btn-sm {{ 'btn-danger' if outage else 'btn-primary' }}" type="submit">{{ 'Turn OFF' if outage else 'Turn ON' }}</button>
-    </form>{% else %}<span class="help">Administrator only</span>{% endif %}
+    </form>
   </div>
+  {% endif %}
 </section>
 
 <table class="table">
@@ -46,11 +48,12 @@
       <td data-label="Last error" class="muted" style="font-size:12px">{{ r.last_error or '—' }}</td>
     </tr>
   {% else %}
-    <tr><td colspan="7" class="empty">The queue is empty. {{ 'It is only used if SQS cannot be reached.' if queue else 'Turn on failure injection and record a milestone to see it work.' }}</td></tr>
+    <tr><td colspan="7" class="empty">The queue is empty. {% if queue %}It is only used if SQS cannot be reached.{% elif is_admin %}Turn on failure injection and record a milestone to see it work.{% else %}Every update has been saved.{% endif %}</td></tr>
   {% endfor %}
   </tbody>
 </table>
 
+{% if is_admin %}
 <div class="card" style="margin-top:18px">
   <div class="card-head"><h2>Demo script</h2></div>
   {% if queue %}
@@ -69,4 +72,5 @@
   </ol>
   {% endif %}
 </div>
+{% endif %}
 {% endblock %}

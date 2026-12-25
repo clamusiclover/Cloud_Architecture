@@ -6,7 +6,7 @@ from datetime import timedelta
 import pytest
 
 from app import services
-from app.models import Milestone, Shipment, db, utcnow
+from app.models import Milestone, Shipment, db, local_iso, utcnow
 from tests.test_app import SHIP, make
 from tests.test_sqs_worker import FakeSQS, msg, poll, queued  # noqa: F401 - queued is a fixture
 
@@ -74,7 +74,7 @@ def test_tc85_people_creating_at_once_all_get_their_own_number(app, login_as):
 def test_tc86_an_update_cannot_happen_before_the_last_one(client):
     ref, before = make(client), utcnow() - timedelta(minutes=6)
     step = {"shipment_ref": ref, "status": "DISPATCHED", "depot": "DEP-A"}
-    r = client.post("/api/milestones", json=dict(step, event_time=before.isoformat()))
+    r = client.post("/api/milestones", json=dict(step, event_time=local_iso(before)))
     assert r.status_code == 409 and "before" in r.get_json()["error"]
     page = client.post(f"/shipments/{ref}/milestones", follow_redirects=True, data=dict(
         step, event_time=(before + timedelta(hours=8)).isoformat())).text
@@ -82,7 +82,7 @@ def test_tc86_an_update_cannot_happen_before_the_last_one(client):
     assert Milestone.query.count() == 1
 
     # a depot clock may run a few minutes slow: accepted, and the newest step is still on top
-    slow = dict(step, event_time=(utcnow() - timedelta(minutes=2)).isoformat())
+    slow = dict(step, event_time=local_iso(utcnow() - timedelta(minutes=2)))
     assert client.post("/api/milestones", json=slow).status_code == 201
     history = client.get(f"/api/shipments/{ref}").get_json()["history"]
     assert [h["status"] for h in history] == ["DISPATCHED", "CREATED"]
