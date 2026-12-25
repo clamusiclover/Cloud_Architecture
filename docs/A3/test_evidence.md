@@ -1,13 +1,13 @@
 # A3 test cases and evidence
 
-**Status: 14 of 24 lab tests passed on 25 December 2026.** Still to run: L09, L10, L11, L13, L14, L15, L19, L20, L23 and L24. Times are Malaysian time. The screenshots still have to be added. Fill in "Actual", "Result" and "Screenshot" during the lab session. Name screenshots `A3_<member>_<topic>_<nn>.png`.
+**Status: 23 of 24 lab tests passed on 25 December 2026.** Still to run: L15, and L25 to L28 for the features that were added afterwards. The graphs are in UTC, 8 hours behind. Times are Malaysian time. The screenshots still have to be added. Fill in "Actual", "Result" and "Screenshot" during the lab session. Name screenshots `A3_<member>_<topic>_<nn>.png`.
 
 ## What the brief asks for
 
 | Evidence in the brief | Where it comes from |
 | --- | --- |
 | Live or recorded demonstration of the whole workflow | L01 to L07, recorded in the evidence session |
-| A2 to A3 mapping with justified deviations | A2 report, Table 29 |
+| A2 to A3 mapping with justified deviations | A2 report, Table 29, and [changes_from_A1_A2.md](changes_from_A1_A2.md) |
 | Screenshots, test cases, expected and actual results, conclusions | This file |
 | Database and object-storage evidence (create, read, update) | L01, L02, L04, L06, L13 |
 | Learner Lab compatibility, cost and resource log | [cost_log.md](cost_log.md) |
@@ -32,22 +32,26 @@ curl -b jar http://<alb-dns-name>/api/shipments/SHP-000500
 | L06 | R5 | Look up SHP-000500 twenty times and time each request | DISPATCHED with 2 history rows; 95% of requests within 2 seconds | 20 of 20 requests answered. Dispatched with 2 history rows. The slowest request took 0.28 seconds. Signed in as `admin1`. | Pass | |
 | L07 | R6, R9 | Wait for row 28 of the sample to fail | Dead-letter queue shows 1 message; alarm email arrives within 5 minutes | Dead-letter queue showed 1 message. The alarm email arrived at 02:44, about 3 minutes after the upload. | Pass | |
 | L08 | R6, R15 | Turn failure injection on, record a milestone, turn it off within 4 minutes | 202 at once; the update appears later without re-entering it | The update was accepted at once at 03:53:58, and "Waiting in SQS" showed 1. The outage was turned off within a minute. The update was saved once at 03:54:58. | Pass | |
-| L09 | R6, R15 | Stop the worker on each server, upload a file, start the workers | The queue grows, then drains with no duplicates | | | |
-| L10 | R11 | `python scripts/depot_simulator.py burst --url http://<alb-dns-name> --count 250` | 500 requests, 250 new shipments, none lost; graphs saved | | | |
-| L11 | R14 | Terminate one EC2 instance | The app keeps answering and Auto Scaling starts a replacement | | | |
+| L09 | R6, R15 | Stop the worker on each server, upload a file, start the workers | The queue grows, then drains with no duplicates | Workers stopped on both servers at 12:11. The 30-row file waited in the queue, which grew to 31, and nothing was saved. The workers started again at 12:16:39, and 10 seconds later the queue was empty. All 30 rows were saved once. | Pass | [graphs](screenshots/A3_lab_graphs_01.png) |
+| L10 | R11 | `python scripts/depot_simulator.py burst --url http://<alb-dns-name> --count 250` | 500 requests, 250 new shipments, none lost; graphs saved | Sent from the browser with 5 connections instead of the simulator. 500 of 500 requests succeeded in 29 seconds, 250 new shipments, 250 of 250 updates saved. 95% of requests took under 0.32 seconds. | Pass | [graphs](screenshots/A3_lab_graphs_01.png) |
+| L11 | R14 | Terminate one EC2 instance | The app keeps answering and Auto Scaling starts a replacement | One server was ended at 12:17:20. 12 of the 50 requests in the first 25 seconds failed (502 and 504), then the other server answered. Auto Scaling started a new server within 19 seconds, and it was healthy at 12:19:25. | Pass, with a short break | [graphs](screenshots/A3_lab_graphs_01.png) |
 | L12 | R20 | Try to reach RDS on port 3306 from a laptop | Connection fails | Port 3306 could not be reached from a laptop. Port 80 of the web app could. | Pass | |
-| L13 | R27 | Run the migration demo (below) | 40 shipments and 109 history rows loaded, 5 rows reported, 7 checks pass, S3 checksums match | | | |
-| L14 | R24 | Start an on-demand backup (`cfn/README.md`) | Job completes and a recovery point exists | | | |
+| L13 | R27 | Run the migration demo (below) | 40 shipments and 109 history rows loaded, 5 rows reported, 7 checks pass, S3 checksums match | 40 shipments and 109 history rows loaded, 5 rows reported, 7 checks passed, S3 checksums match. The second run loaded 0 shipments and 0 history rows. | Pass | |
+| L14 | R24 | Start an on-demand backup (`cfn/README.md`) | Job completes and a recovery point exists | The on-demand job completed in about 4 minutes, and an encrypted recovery point exists. The daily job at 11:00 failed with a permission error, at a time when the lab was closed. | Pass | |
 | L15 | R26 | Delete the stacks and deploy them again | Working again in under 1 hour | | | |
 | L16 | R19 | Open the app signed out, then sign in as `cs1` and open `/import` | Signed out goes to the sign-in page; `cs1` gets 403 | Signed out: 7 pages go to the sign-in page and the API answers 401. `cs1` can read shipments, but gets 403 on `/import`, `/retry`, `/audit`, `/users` and when sending a milestone. | Pass | |
 | L17 | R19 | Sign in and refresh the shipment list 20 times | Stays signed in, although the load balancer uses both servers | 20 of 20 refreshes stayed signed in. The page does not show which server answered. | Pass | |
 | L18 | R8, R21 | As `operator1` record a milestone, as `admin1` edit the same shipment, then open its audit log | Each change shows the right person, the time and the values before and after | `SHP-000513`: `operator1` changed In transit to Arrived, and `admin1` changed the customer name. Both entries show the time and the values before and after. | Pass | |
-| L19 | R9, R12 | During L09, keep the workers stopped for more than 3 minutes | The `queue-age` alarm emails when the oldest update has waited over 120 seconds, and again when it clears | | | |
-| L20 | R6, R15 | Sign in as `operator1`, open a shipment, stop the RDS instance, save the milestone, then start RDS again (this takes several minutes) | "Your update is safe" at once; the milestone appears after recovery without re-entering it; the EC2 instances are not replaced | | | |
+| L19 | R9, R12 | During L09, keep the workers stopped for more than 3 minutes | The `queue-age` alarm emails when the oldest update has waited over 120 seconds, and again when it clears | The oldest update came in at 12:12. The alarm email was sent at 12:16:12 and the all-clear email at 12:19:12, both seen in the alarm history. | Pass | [graphs](screenshots/A3_lab_graphs_01.png) |
+| L20 | R6, R15 | Sign in as `operator1`, open a shipment, stop the RDS instance, save the milestone, then start RDS again (this takes several minutes) | "Your update is safe" at once; the milestone appears after recovery without re-entering it; the EC2 instances are not replaced | Signed in as `admin1`. The database was stopped at 12:20:49. "Your update is safe" appeared within 6 seconds. The app answered normally again at 12:27:25, and the update was saved without entering it again. The same two servers were still running. Limit: once the database was fully off, requests took 5 seconds or more, and with 2 requests a second they timed out. | Pass, with a limit | [graphs](screenshots/A3_lab_graphs_01.png) |
 | L21 | R1, R2, R7 | Upload `sample_data/depot_A_batch.csv` on the Import page | "Checking your file", then a report with 28 rows; after row 28 reaches the dead-letter queue it shows 21 accepted and 7 rejected if the file is new | "Checking your file", then 28 rows with 22 accepted and 6 rejected. About a minute later 21 accepted and 7 rejected. The file had been uploaded before. | Pass | |
 | L22 | R6, R25 | Open the Retry page during L08 and after L07 | "Waiting in SQS" and "Dead-letter queue" match the SQS console | During L08 the page showed 1 waiting. After L21 it showed 0 waiting and 2 in the dead-letter queue, the same as the SQS console. The console was not compared during L08. | Pass | |
-| L23 | R1, R2 | Upload a 1,500-row file on the Import page (commands below) and note the time | Within 5 minutes: the report shows 1,500 accepted and 0 rejected, "Waiting in SQS" is back to 0, and a search finds SHP-010937 | | | |
-| L24 | R11, R12 | Send 500 milestone updates a minute for 15 minutes (commands below) | 7,500 of 7,500 updates accepted and saved, no error codes, and the simulator prints `PASS`; graphs of the queue and CPU saved | | | |
+| L23 | R1, R2 | Upload a 1,500-row file on the Import page (commands below) and note the time | Within 5 minutes: the report shows 1,500 accepted and 0 rejected, "Waiting in SQS" is back to 0, and a search finds SHP-010937 | Uploaded at 12:08:49. The report showed 1,500 accepted and 0 rejected within 30 seconds, "Waiting in SQS" was 0 at 38 seconds, and the search found SHP-010937. Signed in as `admin1`. | Pass | [graphs](screenshots/A3_lab_graphs_01.png) |
+| L24 | R11, R12 | Send 500 milestone updates a minute for 15 minutes (commands below) | 7,500 of 7,500 updates accepted and saved, no error codes, and the simulator prints `PASS`; graphs of the queue and CPU saved | Run from 12:43 to 12:58, with the WAF limit at 10,000 and back to 2,000 afterwards. 7,500 updates accepted in 900 seconds, 498 to 501 in every minute, no error codes. 7,500 of 7,500 were saved, and the queue was empty when checked half a minute later. Sent from the browser with two updates for each new shipment, not with the simulator. 95% of requests took under 0.34 seconds. | Pass | [graphs](screenshots/A3_lab_graphs_02.png) |
+| L25 | R10, R29 | Without signing in, open `/track`. Enter a parcel number with the right customer name, then with a wrong name | The latest status in plain words and since when, with no name, phone number, address, depot or history. The wrong name gets "We cannot find this parcel" | | | |
+| L26 | R10, R20 | Send more than 100 requests to `/track` from one address within 5 minutes | WAF starts to answer 403 on `/track`, while the sign-in page keeps working. `/track` works again a few minutes later | | | |
+| L27 | R19 | As `admin1`, add a test user and sign in with it in another browser. Switch the account off, then on again | The test user is signed out with the next click and cannot sign in until the account is on again. Both changes are in the audit log | | | |
+| L28 | R1, R4 | Upload a file with `event_time` in Malaysian time. Then record a Problem with the reason Damaged on one of its parcels | The history shows the same times as the file. The parcel shows Problem with its reason, and the tracking page says that there is a problem without the reason | | | |
 
 **Largest batch (L23).** Run this on a laptop, then upload the file as `operator1`. The file has exactly 1,500 valid rows for 938 shipments, and SHP-010937 is the last one.
 
@@ -80,7 +84,7 @@ Write two or three sentences after the lab session: what passed, what failed and
 
 ## Local tests (not lab evidence)
 
-Run with `pytest` on 25 December 2026 with a fake queue: **144 of 144 passed** on a local MySQL 8.0.23 server, and 141 of 144 on SQLite, which skips TC61, TC74 and TC85. The numbers go from TC01 to TC88, and some tests run several times with different values. TC01 to TC23 also passed on MySQL 8.4.3 on 20 December. This does not replace the lab tests on RDS.
+Run with `pytest` on 25 December 2026 with a fake queue: **160 of 160 passed** on a local MySQL 8.0.23 server, and 157 of 160 on SQLite, which skips TC61, TC74 and TC85. The numbers go from TC01 to TC102, and some tests run several times with different values. TC01 to TC23 also passed on MySQL 8.4.3 on 20 December. This does not replace the lab tests on RDS.
 
 To run them on MySQL, set `TEST_DATABASE_URL` to an **empty test database**. The tests delete every table in it.
 
@@ -100,7 +104,7 @@ To run them on MySQL, set `TEST_DATABASE_URL` to an **empty test database**. The
 | TC42 to TC44 | Real database outage: updates accepted and applied later, clear message, no extra rights, app starts and worker waits |
 | TC45 | Retry page: SQS and dead-letter counts |
 | TC46 | Two people creating a shipment at the same moment |
-| TC47, TC48 | Malaysian time on the pages, UTC in the database and API |
+| TC47, TC48 | Malaysian time on the pages and in the API, UTC in the database |
 | TC49 | Save pressed twice is stored once and does not fail |
 | TC50 | Templates pass the queues and bucket to the app; Auto Scaling keeps the servers during an outage |
 | TC51 | The simulator's largest batch has exactly 1,500 valid rows, and all are accepted |
@@ -116,7 +120,7 @@ To run them on MySQL, set `TEST_DATABASE_URL` to an **empty test database**. The
 | TC69 | An update from the dead-letter queue can be sent again after the cause is fixed |
 | TC70 | The templates follow A2: TLS to the database, encrypted disks and the alarms in Table 20, plus an alarm for every later failure |
 | TC71 | A time before 2000 or in the future is refused, and the pages keep working |
-| TC72 | The time now is accepted in Malaysian time (page) and UTC (API) |
+| TC72 | The time now is accepted on the page and in the API, both in Malaysian time |
 | TC73 | Errors do not show database details, and an API call over 2 MB gets 413 |
 | TC74 | Two servers that start together set up the database once (MySQL only) |
 | TC75 | Sign-in never leads to another website |
@@ -127,6 +131,13 @@ To run them on MySQL, set `TEST_DATABASE_URL` to an **empty test database**. The
 | TC85 | Six people creating shipments at the same moment all get their own number (MySQL only) |
 | TC86, TC87 | An update cannot be earlier than the one before it, on the page, in the API, in depot files and in the queue. A depot clock may be up to 5 minutes slow |
 | TC88 | A weight with two decimals can be edited and is shown in full |
+| TC89 to TC91 | Times in depot files are Malaysian time in the Lambda and in the direct import, both give the same key, and a late rejection shows the row as the depot wrote it |
+| TC92, TC93 | A switched-off account is signed out and cannot sign in, both changes are in the audit log, nobody can switch off their own account, and only administrators can do it |
+| TC94 | A database from before this update gets the new column by itself |
+| TC95 to TC97 | Status Problem: it needs a reason, the parcel can go on afterwards, it works through the queue, and depot files keep the five statuses |
+| TC98 | Only administrators see the demo tools |
+| TC99 to TC101 | Tracking page: the right number and name show the latest status and nothing private, every wrong entry gets the same answer, and "please try again" during a database outage |
+| TC102 | WAF has its own limit for the tracking page |
 
 The loads of L23 and L24 were also tried on a laptop with MySQL 8.0.23, the real Lambda and worker code, and stand-ins for S3 and SQS. All 1,500 rows were saved in 30 seconds. A one-minute burst sent 501 updates a minute, and all 500 were saved within 3 seconds of the last request. The full 15 minutes were not run, and AWS will give different times. After the last code changes the one-minute burst was run again: 501 updates a minute, 500 of 500 saved 3 seconds after the last request.
 
