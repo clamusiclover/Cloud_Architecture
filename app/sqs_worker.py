@@ -54,7 +54,7 @@ def apply_message(msg):
         raise services.ValidationError(f"shipment_ref '{ref}' must look like SHP-000123")
     event_time = services.parse_time(str(msg.get("event_time") or "")[:19])
     depot = str(msg.get("depot") or msg.get("origin_depot") or "").strip()
-    note = msg.get("note") or (f"Imported from {msg['batch']} via SQS"[:255] if msg.get("batch") else None)
+    note = msg.get("note") or (f"Imported from {msg['batch']}"[:255] if msg.get("batch") else None)
     status, note = services.check_update(msg.get("status"), depot, note)
     # CSV rows from the Lambda have no source -> "sqs"; UI/API updates (flow 4) -> "ui-sqs" / "api-sqs"
     source = f"{str(msg['source'])[:12]}-sqs" if msg.get("source") else SOURCE

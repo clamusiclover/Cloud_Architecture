@@ -68,6 +68,12 @@ def test_tc11_queue_messages_create_shipment_and_history(app):
     assert sorted(m.source for m in s.milestones) == ["sqs", "sqs"]
 
 
+def test_tc145_staff_read_the_file_name_without_technical_words(app, login_as):
+    poll(FakeSQS([msg("CREATED", "2026-11-28T08:00:00"), msg("DISPATCHED", "2026-11-28T08:30:00")]))
+    page = login_as("operator").get("/shipments/SHP-000900").text
+    assert "Imported from test.csv<" in page and ">depot file</span>" in page and "SQS" not in page
+
+
 def test_tc12_replayed_messages_are_stored_once(app):
     bodies = [msg("CREATED", "2026-11-28T08:00:00"), msg("DISPATCHED", "2026-11-28T08:30:00")]
     poll(FakeSQS(bodies))

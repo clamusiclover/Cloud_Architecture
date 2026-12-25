@@ -263,7 +263,7 @@ textarea.input { height: 80px; padding: 12px 14px; resize: vertical; }
 .timeline .node { width: 20px; height: 20px; border-radius: 50%; border: 5px solid #fff; box-shadow: 0 0 0 2px var(--line); margin-top: 1px; }
 .timeline .when { color: var(--muted); font-size: 12px; white-space: nowrap; }
 .timeline .note { color: var(--muted); font-size: 12.5px; margin-top: 3px; }
-.src { font-size: 10.5px; color: var(--muted); background: var(--bg); padding: 2px 7px; border-radius: 6px; margin-left: 6px; }
+.src { font-size: 12px; font-weight: 600; color: var(--ink); background: var(--bg); border: 1px solid var(--field); padding: 2px 8px; border-radius: 6px; margin-left: 8px; white-space: nowrap; }
 
 /* ---------- import ---------- */
 .dropzone {
