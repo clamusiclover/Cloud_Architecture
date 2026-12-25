@@ -60,7 +60,7 @@ class Shipment(db.Model):
 
     milestones = db.relationship(
         "Milestone", backref="shipment", cascade="all, delete-orphan",
-        order_by="Milestone.event_time.desc(), Milestone.id.desc()",
+        order_by="Milestone.id.desc()",   # newest step first. Each step is saved after the one before it
     )
 
     @property

@@ -19,12 +19,12 @@
   <tbody>
   {% for a in items %}
     <tr>
-      <td>{{ a.at|local('%d.%m.%Y') }}<div class="muted">{{ a.at|local('%H:%M:%S') }}</div></td>
-      <td class="strong">{{ a.who }}</td>
-      <td>{{ a.action }}</td>
-      <td style="white-space:nowrap"><a href="{{ url_for('views.audit_page', entity=a.entity) }}">{{ a.entity }}</a></td>
-      <td>{{ values(a.before_data) }}</td>
-      <td>{{ values(a.after_data) }}</td>
+      <td data-label="Time">{{ a.at|local('%d.%m.%Y') }}<div class="muted">{{ a.at|local('%H:%M:%S') }}</div></td>
+      <td data-label="Who" class="strong long">{{ a.who }}</td>
+      <td data-label="Action">{{ a.action }}</td>
+      <td data-label="On" class="long"><a href="{{ url_for('views.audit_page', entity=a.entity) }}">{{ a.entity }}</a></td>
+      <td data-label="Before" class="long">{{ values(a.before_data) }}</td>
+      <td data-label="After" class="long">{{ values(a.after_data) }}</td>
     </tr>
   {% else %}
     <tr><td colspan="6" class="empty">No entries yet.</td></tr>

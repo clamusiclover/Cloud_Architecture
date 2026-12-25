@@ -45,7 +45,7 @@
       <table class="table">
         <thead><tr><th style="width:70px">Row</th><th>Reason</th><th>Raw data</th></tr></thead>
         <tbody>{% for r in rejected %}
-          <tr><td>{{ r.row_number }}</td><td><span class="status st-ARRIVED">{{ r.reason }}</span></td><td class="mono">{{ r.raw }}</td></tr>
+          <tr><td data-label="Row">{{ r.row_number }}</td><td data-label="Reason"><span class="status st-ARRIVED">{{ r.reason }}</span></td><td data-label="Raw data" class="mono">{{ r.raw }}</td></tr>
         {% endfor %}</tbody>
       </table>
       {% else %}<p class="sub">No rejected rows in this batch.</p>{% endif %}

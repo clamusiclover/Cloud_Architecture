@@ -293,13 +293,13 @@ def test_tc70_templates_follow_the_a2_security_and_alarm_tables():
         for r in decode(path)[0]["Resources"].values():
             if r["Type"] == "AWS::CloudWatch::Alarm":
                 p = r["Properties"]
-                found[(p.get("Namespace"), p.get("MetricName"))] = (p["ComparisonOperator"], p["Threshold"])
-                if "Metrics" in p:
-                    assert p["Metrics"][0]["Expression"] == "100 * errors / requests"
+                metric = p["Metrics"][0]["Expression"] if "Metrics" in p else (p["Namespace"], p["MetricName"])
+                found[metric] = (p["ComparisonOperator"], p["Threshold"])
     above, below = "GreaterThanThreshold", "LessThanThreshold"
     assert found == {
         ("AWS/SQS", "ApproximateNumberOfMessagesVisible"): (above, 0), ("AWS/SQS", "ApproximateAgeOfOldestMessage"): (above, 120),
-        (None, None): (above, 1), ("AWS/ApplicationELB", "UnHealthyHostCount"): (above, 0),
+        "DIFF(FILL(waiting, 0) + FILL(being_read, 0))": (above, 0),       # not in Table 20: later failures email too (R9)
+        "100 * errors / requests": (above, 1), ("AWS/ApplicationELB", "UnHealthyHostCount"): (above, 0),
         ("AWS/EC2", "CPUUtilization"): (above, 80), ("AWS/RDS", "CPUUtilization"): (above, 80),
         ("AWS/RDS", "FreeStorageSpace"): (below, 10 * 1024 ** 3), ("AWS/RDS", "ReplicaLag"): (above, 300),
         ("AWS/Lambda", "Errors"): (above, 0)}

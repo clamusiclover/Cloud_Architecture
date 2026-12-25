@@ -37,13 +37,13 @@
   <tbody>
   {% for r in items %}
     <tr>
-      <td>{{ r.id }}</td>
-      <td><a class="strong" href="{{ url_for('views.shipment_detail', ref=r.payload.shipment_ref) }}">{{ r.payload.shipment_ref }}</a></td>
-      <td>{{ STATUS_LABELS.get(r.payload.status, r.payload.status) }} at {{ r.payload.depot }}</td>
-      <td>{{ r.payload.event_time|local }}</td>
-      <td>{{ r.attempts }} / {{ max_attempts }}</td>
-      <td><span class="status state-{{ r.state }}">{{ 'Replayed' if r.state == 'DONE' else r.state|capitalize }}</span></td>
-      <td class="muted" style="font-size:12px">{{ r.last_error or '—' }}</td>
+      <td data-label="#">{{ r.id }}</td>
+      <td data-label="Shipment"><a class="strong" href="{{ url_for('views.shipment_detail', ref=r.payload.shipment_ref) }}">{{ r.payload.shipment_ref }}</a></td>
+      <td data-label="Update">{{ STATUS_LABELS.get(r.payload.status, r.payload.status) }} at {{ r.payload.depot }}</td>
+      <td data-label="Event time">{{ r.payload.event_time|local }}</td>
+      <td data-label="Attempts">{{ r.attempts }} / {{ max_attempts }}</td>
+      <td data-label="State"><span class="status state-{{ r.state }}">{{ 'Replayed' if r.state == 'DONE' else r.state|capitalize }}</span></td>
+      <td data-label="Last error" class="muted" style="font-size:12px">{{ r.last_error or '—' }}</td>
     </tr>
   {% else %}
     <tr><td colspan="7" class="empty">The queue is empty. {{ 'It is only used if SQS cannot be reached.' if queue else 'Turn on failure injection and record a milestone to see it work.' }}</td></tr>

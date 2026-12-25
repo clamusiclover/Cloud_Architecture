@@ -5,10 +5,10 @@
 <div class="page-head">
   <div>
     <p class="sub"><a href="{{ url_for('views.shipments') }}">Shipments</a> / {{ s.shipment_ref }}</p>
-    <h1 style="display:flex;align-items:center;gap:14px">{{ s.shipment_ref }} {{ status_pill(s.current_status) }}</h1>
+    <h1 class="actions" style="align-items:center">{{ s.shipment_ref }} {{ status_pill(s.current_status) }}</h1>
   </div>
   {% if is_admin %}
-  <div style="display:flex;gap:10px">
+  <div class="actions">
     <a class="btn btn-light" href="{{ url_for('views.audit_page', entity=s.shipment_ref) }}">{{ icon('shield') }} Audit log</a>
     <a class="btn btn-light" href="{{ url_for('views.shipment_edit', ref=s.shipment_ref) }}">{{ icon('edit') }} Edit</a>
     {% if s.can_delete %}
@@ -29,7 +29,7 @@
         <div><div class="k">Category</div><div class="v">{{ s.category }}</div></div>
         <div><div class="k">Origin depot</div><div class="v">{{ s.origin_depot }}</div></div>
         <div><div class="k">Destination</div><div class="v">{{ s.destination }}</div></div>
-        <div><div class="k">Weight</div><div class="v">{{ '%.1f'|format(s.weight_kg) }} kg</div></div>
+        <div><div class="k">Weight</div><div class="v">{{ '%.2f'|format(s.weight_kg) }} kg</div></div>
         <div><div class="k">Created</div><div class="v">{{ s.created_at|local('%d.%m.%Y %H:%M') }}</div></div>
         <div><div class="k">Last update</div><div class="v">{{ s.updated_at|local('%d.%m.%Y %H:%M') }}</div></div>
         <div><div class="k">Milestones</div><div class="v">{{ s.milestones|length }}</div></div>

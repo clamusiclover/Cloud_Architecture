@@ -7,7 +7,7 @@ The whole A3 build as CloudFormation stacks 0–5, plus an optional stretch stac
 | 0 | [0-kms.yaml](0-kms.yaml) | Member 1 | **NEW:** customer-managed KMS key + alias `alias/logistics-poc-data` for S3, RDS, SQS, the DB secret and the backup vault. Kept between sessions | – |
 | 1 | [1-network.yaml](1-network.yaml) | Member 1 | VPC 10.0.0.0/16, 2 public + 2 private subnets (1a/1b), IGW, route tables, sg-alb / sg-app / sg-db | – |
 | 2 | [2-data.yaml](2-data.yaml) | Member 2 | DB subnet group, RDS MySQL 8.4 db.t3.micro, gp2 20 GB, single-AZ, database `logistics`, **encrypted with the KMS key**; **NEW:** Secrets Manager secret with a generated master password, and one with the first password of the app's demo users | 0, 1 |
-| 3 | [3-events.yaml](3-events.yaml) | Member 3 | S3 import bucket (versioning, **SSE-KMS**), Lambda CSV validator ★, SQS FIFO queue + DLQ ★ (**SSE-KMS**), SNS email ★, DLQ alarm, CloudTrail ★ | 0 |
+| 3 | [3-events.yaml](3-events.yaml) | Member 3 | S3 import bucket (versioning, **SSE-KMS**), Lambda CSV validator ★, SQS FIFO queue + DLQ ★ (**SSE-KMS**), SNS email ★, 2 DLQ alarms, CloudTrail ★ | 0 |
 | 4 | [4-compute.yaml](4-compute.yaml) | Member 1 | Launch template (AL2023, t3.micro, gp2 8 GB root disk, LabInstanceProfile, encrypted, installs the app, **reads the DB password from Secrets Manager** and connects to the database over TLS), ALB ★ + target group (/health), ASG ★ min 2 / max 3, CPU 60%; **NEW:** WAF ★ web ACL on the ALB (rate limit per IP, AWS Common Rule Set, Known Bad Inputs) | 1, 2, 3 |
 | 5 | [5-monitoring.yaml](5-monitoring.yaml) | Member 3 | CloudWatch dashboard and 7 alarms (see **Alarms** below) → SNS; **NEW:** AWS Backup ★ plan (daily RDS backup, 1-day retention) into a KMS-encrypted vault | 0, 2, 3, 4 |
 | 6 | [6-replica.yaml](6-replica.yaml) | Member 3 | **STRETCH, us-west-2:** DR VPC 10.1.0.0/16 (2 private subnets, no internet route), encrypted RDS db.t3.micro cross-Region read replica of the primary, and an alarm for its lag. Only with `STRETCH=true` | 0 (in us-west-2), 2 |
@@ -112,11 +112,12 @@ Worker logs: CloudWatch log group `/logistics-poc/app`, stream `<instance-id>/sq
 
 ## Alarms
 
-All of them come from Table 20 in A2, except `high-cpu`. Each one emails through SNS, except `replica-lag`, which only shows in the us-west-2 console because the SNS topic is in us-east-1.
+All of them come from Table 20 in A2, except `high-cpu` and `dlq-new-failure`. Each one emails through SNS, except `replica-lag`, which only shows in the us-west-2 console because the SNS topic is in us-east-1.
 
 | Alarm | Goes off when | Stack | Difference from A2 |
 | --- | --- | --- | --- |
-| `dlq-not-empty` | At least 1 message for 1 minute | 3 | – |
+| `dlq-not-empty` | At least 1 message for 1 minute. It stays on until the queue is empty | 3 | – |
+| `dlq-new-failure` | One more message than the minute before. It is ready again after 5 minutes, so failures close together share one email | 3 | Extra. `dlq-not-empty` only emails about the first failure (R9) |
 | `queue-age` | The oldest update has waited over 120 seconds | 5 | Email only. The servers scale on CPU |
 | `alb-5xx` | More than 1% of the requests in 5 minutes fail with a server error | 5 | Counts errors from the app |
 | `unhealthy-hosts` | A server fails `/health` for 2 minutes | 5 | A2 waits 5 minutes, but R9 wants the alert within 5 minutes |
@@ -129,10 +130,10 @@ The VPN alarm in A2 is not built, because the lab has no VPN.
 
 ## Sending failed updates again
 
-Do this when the `dlq-not-empty` alarm emails, and check the dead-letter queue once a day (A2, Table 28). A message stays there for up to 14 days.
+Do this when the `dlq-not-empty` or `dlq-new-failure` alarm emails, and check the dead-letter queue once a day (A2, Table 28). A message stays there for up to 14 days.
 
 1. **Read the message.** In the SQS console, open `logistics-poc-status-updates-dlq.fifo`, choose **Send and receive messages**, then **Poll for messages**. The body shows the shipment, the status and the time. The reason is in the CloudWatch log group `/logistics-poc/app`, in the stream that ends in `sqs-worker`.
-2. **Fix the cause.** For example, row 28 of the sample file says DELIVERED for a shipment that is still DISPATCHED. As `operator1`, record the missing ARRIVED step, with the time when it really happened.
+2. **Fix the cause.** For example, row 28 of the sample file says DELIVERED for a shipment that is still DISPATCHED. As `operator1`, record the missing ARRIVED step, with the time when it really happened. Do not leave the time empty: an update cannot be earlier than the one before it, so DELIVERED would be refused again.
 3. **Move the messages back.** Choose **Start DLQ redrive**, or run:
    ```bash
    aws sqs start-message-move-task --source-arn arn:aws:sqs:us-east-1:$(aws sts get-caller-identity --query Account --output text):logistics-poc-status-updates-dlq.fifo

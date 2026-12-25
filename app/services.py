@@ -17,8 +17,10 @@ from .models import (DB_DOWN, STATUSES, TRANSITIONS, AppSetting, AuditLog, Impor
                      RetryItem, Shipment, db, utcnow)
 
 REF_RE = re.compile(r"^SHP-\d{6}$")
+MAX_NUMBER = 999_999
+LAST_NUMBER = "last_shipment_number"   # row in app_settings: the last number the app gave out
 LOCAL_OFFSET = timedelta(hours=8)  # Malaysian time. Everything is stored in UTC and shown in local time.
-CLOCK_SLACK = timedelta(minutes=5)  # a depot clock may run a little fast
+CLOCK_SLACK = timedelta(minutes=5)  # a depot clock may run a little fast or slow
 CSV_COLUMNS = ["shipment_ref", "customer_name", "origin_depot", "destination",
                "category", "weight_kg", "status", "event_time"]
 
@@ -96,9 +98,33 @@ def idempotency_key(ref, status, event_time):
 
 
 def next_ref():
-    last = db.session.query(db.func.max(Shipment.shipment_ref)).scalar()
-    n = int(last.split("-")[1]) + 1 if last else 1
-    return f"SHP-{n:06d}"
+    """The next number in the app's own series, which only goes up.
+
+    Depot files bring their own numbers. The series skips them but never follows them, so a wrong number in
+    a file cannot use it up. It also skips the numbers of deleted shipments, which are still in the audit log.
+    """
+    # Locked until the shipment is saved, so people who create at the same moment take turns
+    row = db.session.get(AppSetting, LAST_NUMBER, with_for_update=True, populate_existing=True)
+    last = int(row.value) if row else highest_own_number()
+    while last < MAX_NUMBER:
+        block = [f"SHP-{n:06d}" for n in range(last + 1, min(last + 500, MAX_NUMBER) + 1)]
+        used = {ref for column in (Shipment.shipment_ref, AuditLog.entity)
+                for (ref,) in db.session.query(column).filter(column.between(block[0], block[-1])).distinct()}
+        ref = next((r for r in block if r not in used), None)
+        if ref:
+            AppSetting.set(LAST_NUMBER, str(int(ref[4:])))
+            return ref
+        last += len(block)
+    raise ValidationError(f"no shipment numbers are left, SHP-{MAX_NUMBER} is the highest")
+
+
+def highest_own_number():
+    """Where the series starts in a database that has no counter yet: the highest number not from a depot file."""
+    ref = (db.session.query(db.func.max(Shipment.shipment_ref)).join(Shipment.milestones)
+           .filter(Milestone.status == "CREATED", Milestone.source.in_(["seed", "ui", "api"]),
+                   Shipment.shipment_ref.between("SHP-000001", f"SHP-{MAX_NUMBER}"),
+                   db.func.length(Shipment.shipment_ref) == 10).scalar())
+    return int(ref[4:]) if ref else 0
 
 
 def validate_shipment_fields(data):
@@ -148,8 +174,8 @@ def create_shipment(data, event_time=None, source="ui", ref=None, who=None):
 def add_shipment(data, source="ui"):
     """Create a shipment with the next free number and save it.
 
-    Two people can be given the same number at the same moment. The unique index lets only one
-    of them save, so the other one tries again with the next number.
+    A depot file can bring in the same number at the same moment. The unique index lets only one
+    of them save, so this one tries again with the next number.
     """
     for attempt in range(20):
         try:
@@ -200,7 +226,16 @@ def is_repeat(shipment, status, depot):
     """The same step sent again, e.g. Save clicked twice: nothing new, and not an error."""
     if status != shipment.current_status or not shipment.milestones:
         return False
-    return max(shipment.milestones, key=lambda m: m.id).depot == depot
+    return shipment.milestones[0].depot == depot
+
+
+def check_step(shipment, status, event_time):
+    """Raise TransitionError if this update cannot follow the last one."""
+    ref, last = shipment.shipment_ref, shipment.milestones[0]
+    if status not in TRANSITIONS[shipment.current_status]:
+        raise TransitionError(f"Cannot move {ref} from {shipment.current_status} to {status}")
+    if event_time < last.event_time - CLOCK_SLACK:
+        raise TransitionError(f"{ref} cannot be {status} before it was {last.status}, check the event time")
 
 
 def record_milestone(shipment, status, depot, note=None, event_time=None, source="ui", who=None):
@@ -219,8 +254,7 @@ def record_milestone(shipment, status, depot, note=None, event_time=None, source
         return existing, False
     if is_repeat(shipment, status, depot):
         return shipment.milestones[0], False
-    if status not in TRANSITIONS[shipment.current_status]:
-        raise TransitionError(f"Cannot move {shipment.shipment_ref} from {shipment.current_status} to {status}")
+    check_step(shipment, status, event_time)
     m = Milestone(shipment_id=shipment.id, status=status, depot=depot, note=(note or None),
                   event_time=event_time, source=source, idempotency_key=key)
     db.session.add(m)
@@ -272,8 +306,7 @@ def send_milestone_to_queue(queue_url, shipment, status, depot, note, event_time
     key = idempotency_key(shipment.shipment_ref, status, event_time)
     if Milestone.query.filter_by(idempotency_key=key).first() or is_repeat(shipment, status, depot):
         return "duplicate"
-    if status not in TRANSITIONS[shipment.current_status]:
-        raise TransitionError(f"Cannot move {shipment.shipment_ref} from {shipment.current_status} to {status}")
+    check_step(shipment, status, event_time)
     enqueue_milestone(queue_url, shipment.shipment_ref, status, depot, note, event_time, source)
     return "sent"
 
@@ -491,8 +524,7 @@ def import_csv(file_bytes, filename, depot):
             else:
                 if status == "CREATED":
                     raise TransitionError("shipment already exists")
-                if status not in TRANSITIONS[shipment.current_status]:
-                    raise TransitionError(f"cannot move from {shipment.current_status} to {status}")
+                check_step(shipment, status, event_time)
             if outage_enabled():
                 raise SimulatedOutage("processing failed (simulated outage) - re-import later")
 

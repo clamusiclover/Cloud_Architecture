@@ -14,11 +14,11 @@
   <tbody>
   {% for u in items %}
     <tr>
-      <td class="strong">{{ u.username }}{% if u.id == user.id %} <span class="src">you</span>{% endif %}</td>
-      <td>{{ ROLE_LABELS[u.role] }}</td>
-      <td>{{ u.created_at|local('%d.%m.%Y') }}<div class="muted">{{ u.created_at|local('%H:%M') }}</div></td>
-      <td><a class="link-btn" href="{{ url_for('views.user_edit', username=u.username) }}" aria-label="Edit {{ u.username }}">{{ icon('edit') }} Edit</a>
-        <a class="link-btn" style="margin-left:18px" href="{{ url_for('views.audit_page', entity='user:' ~ u.username) }}" aria-label="Changes to {{ u.username }}">{{ icon('shield') }} Changes</a></td>
+      <td data-label="Username"><div class="strong">{{ u.username }}{% if u.id == user.id %} <span class="src">you</span>{% endif %}</div></td>
+      <td data-label="Role">{{ ROLE_LABELS[u.role] }}</td>
+      <td data-label="Created">{{ u.created_at|local('%d.%m.%Y') }}<div class="muted">{{ u.created_at|local('%H:%M') }}</div></td>
+      <td><div class="actions"><a class="link-btn" href="{{ url_for('views.user_edit', username=u.username) }}" aria-label="Edit {{ u.username }}">{{ icon('edit') }} Edit</a>
+        <a class="link-btn" href="{{ url_for('views.audit_page', entity='user:' ~ u.username) }}" aria-label="Changes to {{ u.username }}">{{ icon('shield') }} Changes</a></div></td>
     </tr>
   {% endfor %}
   </tbody>

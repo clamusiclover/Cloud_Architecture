@@ -69,15 +69,15 @@
   <tbody>
   {% for s in items %}
     <tr>
-      <td><input type="checkbox" aria-label="Select {{ s.shipment_ref }}"></td>
-      <td><a class="strong" href="{{ url_for('views.shipment_detail', ref=s.shipment_ref) }}">{{ s.shipment_ref }}</a></td>
-      <td><div class="strong">{{ s.customer_name }}</div><div class="muted">{{ s.customer_phone or '—' }}</div></td>
-      <td>{{ s.category }}</td>
-      <td>{{ '%.1f'|format(s.weight_kg) }} kg</td>
-      <td><div>{{ s.origin_depot }}</div><div class="muted">→ {{ s.destination }}</div></td>
-      <td>{{ s.updated_at|local('%d.%m.%Y') }}<div class="muted">{{ s.updated_at|local('%H:%M') }}</div></td>
-      <td>{{ status_pill(s.current_status) }}</td>
-      <td>
+      <td class="tick"><input type="checkbox" aria-label="Select {{ s.shipment_ref }}"></td>
+      <td data-label="Shipment no."><a class="strong" href="{{ url_for('views.shipment_detail', ref=s.shipment_ref) }}">{{ s.shipment_ref }}</a></td>
+      <td data-label="Customer"><div class="strong">{{ s.customer_name }}</div><div class="muted">{{ s.customer_phone or '—' }}</div></td>
+      <td data-label="Category">{{ s.category }}</td>
+      <td data-label="Weight">{{ '%.2f'|format(s.weight_kg) }} kg</td>
+      <td data-label="Route"><div>{{ s.origin_depot }}</div><div class="muted">→ {{ s.destination }}</div></td>
+      <td data-label="Last update">{{ s.updated_at|local('%d.%m.%Y') }}<div class="muted">{{ s.updated_at|local('%H:%M') }}</div></td>
+      <td data-label="Status">{{ status_pill(s.current_status) }}</td>
+      <td class="row-menu">
         <details class="menu"><summary aria-label="Actions">···</summary>
           <div class="items">
             <a href="{{ url_for('views.shipment_detail', ref=s.shipment_ref) }}">View history</a>

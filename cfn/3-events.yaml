@@ -93,6 +93,43 @@ Resources:
       AlarmActions: [!Ref AlertsTopic]
       OKActions: [!Ref AlertsTopic]
 
+  DlqNewFailureAlarm:
+    # The alarm above emails once and then stays on until the queue is empty. This one emails about later
+    # failures too: it goes off when the queue has grown, and is ready again after 5 minutes.
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "${ProjectName}-dlq-new-failure"
+      AlarmDescription: One more status update failed 5 times and landed in the DLQ (flow 6).
+      Metrics:
+        - Id: growth
+          Label: Updates added to the DLQ since the minute before
+          Expression: DIFF(FILL(waiting, 0) + FILL(being_read, 0))   # FILL: SQS sends no numbers for an idle queue
+          ReturnData: true
+        - Id: waiting
+          ReturnData: false
+          MetricStat:
+            Metric:
+              Namespace: AWS/SQS
+              MetricName: ApproximateNumberOfMessagesVisible
+              Dimensions: [{ Name: QueueName, Value: !GetAtt StatusDeadLetterQueue.QueueName }]
+            Period: 60
+            Stat: Maximum
+        - Id: being_read                 # messages someone has open in the console are not new failures
+          ReturnData: false
+          MetricStat:
+            Metric:
+              Namespace: AWS/SQS
+              MetricName: ApproximateNumberOfMessagesNotVisible
+              Dimensions: [{ Name: QueueName, Value: !GetAtt StatusDeadLetterQueue.QueueName }]
+            Period: 60
+            Stat: Maximum
+      EvaluationPeriods: 5               # 1 of 5, because the newest minute often has no number yet
+      DatapointsToAlarm: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlertsTopic]
+
   # ---------------------------------------------------------------- Lambda validator
   ValidatorLogGroup:
     Type: AWS::Logs::LogGroup

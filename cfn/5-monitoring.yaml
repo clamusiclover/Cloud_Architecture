@@ -3,7 +3,7 @@ Description: >-
   CT141 Scenario 04 (A3 Learner Lab) - stack 5 of 5: monitoring and backup.
   Owner: Member 3 (Event Processing & Ops). CloudWatch dashboard (EC2 CPU,
   ALB requests/5xx/healthy hosts, API response time, SQS queue + DLQ depth, Lambda, RDS) and
-  alarms that notify the SNS ops topic. The DLQ alarm lives in stack 3.
+  alarms that notify the SNS ops topic. The two DLQ alarms live in stack 3.
   NEW in A3: an AWS Backup plan that backs up the RDS instance daily into a
   vault encrypted with the stack 0 KMS key. Needs stacks 0 and 2-4.
 

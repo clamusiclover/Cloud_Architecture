@@ -4,7 +4,7 @@ import re
 import pytest
 
 from app import auth, services
-from app.models import AuditLog, Milestone, RetryItem, Shipment, User, db
+from app.models import AuditLog, Milestone, RetryItem, Shipment, User, db, utcnow
 from tests.test_app import SHIP, make
 from tests.test_sqs_worker import FakeSQS, msg, poll, queued  # noqa: F401 - queued is a fixture
 
@@ -278,7 +278,7 @@ def test_tc33_api_delete_is_logged_and_blocked_after_dispatch(client):
 
 def test_tc34_rejected_or_duplicate_updates_leave_no_entry(client):
     ref = make(client)
-    body = {"shipment_ref": ref, "status": "DISPATCHED", "depot": "DEP-A", "event_time": "2026-11-28T09:00:00"}
+    body = {"shipment_ref": ref, "status": "DISPATCHED", "depot": "DEP-A", "event_time": utcnow().isoformat()}
     client.post("/api/milestones", json=dict(body, status="DELIVERED"))
     client.post("/api/milestones", json=body)
     client.post("/api/milestones", json=body)

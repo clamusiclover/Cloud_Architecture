@@ -23,7 +23,7 @@ Status key: **In cfn** = in the CloudFormation templates (`cfn/0-kms.yaml` to `c
 | CSV validator | Lambda, per request | 1 | us-east-1 | (in S3 row) | M3 | In cfn (stack 3) |
 | status-updates queue + DLQ | SQS FIFO, maxReceiveCount 5 | 2 | us-east-1 | (in S3 row) | M3 | In cfn (stack 3) |
 | Email alerts | SNS topic + email subscription | 1 | us-east-1 | (in S3 row) | M3 | In cfn (stack 3) |
-| Dashboard, 8 alarms, 7-day log groups | CloudWatch | 1 + 8 | us-east-1 | 0.0053 | M3 | In cfn (stacks 3, 5) |
+| Dashboard, 9 alarms, 7-day log groups | CloudWatch | 1 + 9 | us-east-1 | 0.0056 | M3 | In cfn (stacks 3, 5) |
 | Audit trail | CloudTrail, management events to S3 only (first trail free) | 1 | us-east-1 | 0.0000 | M3 | In cfn (stack 3) |
 | Infrastructure as code | CloudFormation stacks 0–5 (+ stack 6 with STRETCH=true), deploy.sh / delete.sh | 6 (+1) | us-east-1 (+ us-west-2) | 0.0000 | M3 | In cfn |
 | **Core subtotal** | | | | **≈ 0.100** | | |

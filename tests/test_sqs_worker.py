@@ -181,7 +181,7 @@ GOOD = dict(ROW, shipment_ref="SHP-000900", status="DISPATCHED", event_time="202
 def test_tc63_both_import_routes_reject_the_same_rows(app, change):
     """The Lambda (normal route) and the app itself (when S3 cannot be reached) follow the same rules,
     also for a shipment that already exists."""
-    services.create_shipment(ROW, ref="SHP-000900")
+    services.create_shipment(ROW, ref="SHP-000900", event_time=services.parse_time("2026-11-28T00:00:00"))
     services.db.session.commit()
 
     def as_csv(row):
@@ -203,7 +203,7 @@ def queued(app):
     sqs = FakeSQS()
     app.config["SQS_QUEUE_URL"] = "https://example/q.fifo"
     app.extensions["sqs_client"] = sqs
-    services.create_shipment(ROW, ref="SHP-000900")
+    services.create_shipment(ROW, ref="SHP-000900", event_time=services.parse_time("2026-11-28T00:00:00"))
     services.db.session.commit()
     return sqs
 

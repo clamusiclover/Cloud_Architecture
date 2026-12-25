@@ -46,7 +46,7 @@ def test_tc03_invalid_transition_rejected(client):
 
 def test_tc04_duplicate_update_is_idempotent(client):
     ref = make(client)
-    body = {"shipment_ref": ref, "status": "DISPATCHED", "depot": "DEP-A", "event_time": "2026-11-28T09:00:00"}
+    body = {"shipment_ref": ref, "status": "DISPATCHED", "depot": "DEP-A", "event_time": utcnow().isoformat()}
     assert client.post("/api/milestones", json=body).status_code == 201
     assert client.post("/api/milestones", json=body).status_code == 200
     assert Milestone.query.filter_by(status="DISPATCHED").count() == 1
@@ -58,7 +58,7 @@ def test_tc05_csv_import_accepts_good_and_rejects_bad_rows(app):
     assert batch.total_rows == 28
     assert batch.rejected == 7 and batch.accepted == 21
     reasons = " | ".join(r.reason for r in batch.rejected_rows)
-    for expected in ("must look like", "unknown status", "weight_kg", "event_time", "duplicate", "cannot move", "customer_name"):
+    for expected in ("must look like", "unknown status", "weight_kg", "event_time", "duplicate", "Cannot move", "customer_name"):
         assert expected in reasons
     # re-importing the same file: every row is now a duplicate, nothing changes
     again = services.import_csv(csv_bytes, "depot_A_batch.csv", "DEP-A")
@@ -217,13 +217,13 @@ def test_tc61_same_step_from_many_people_at_once_is_stored_once(app, login_as):
     for c in clients[1:]:
         with c.session_transaction() as s:
             s.update(user)
-    ref, together, answers = make(clients[0]), threading.Barrier(8), []
+    ref, start, together, answers = make(clients[0]), utcnow(), threading.Barrier(8), []
 
     def save(c, second):
         together.wait()
         answers.append(c.post("/api/milestones", json={
             "shipment_ref": ref, "status": "DISPATCHED", "depot": "DEP-A",
-            "event_time": f"2026-11-28T09:00:0{second}"}).status_code)
+            "event_time": (start + timedelta(seconds=second)).isoformat()}).status_code)
 
     threads = [threading.Thread(target=save, args=(c, i // 2)) for i, c in enumerate(clients)]
     for t in threads:
