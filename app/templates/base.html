@@ -9,6 +9,7 @@
   <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
 </head>
 <body>
+<a class="skip" href="#content">Skip the menu</a>
 {% set ep = request.endpoint or '' %}
 <div class="app">
   <nav class="sidebar" aria-label="Main menu">
@@ -35,8 +36,8 @@
   <main class="main">
     <div class="topbar">
       {% if ep != 'views.shipments' %}
-      <form class="search" action="{{ url_for('views.shipments') }}">
-        {{ icon('search') }}<input name="q" aria-label="Search shipments" placeholder="Search shipments, customers…">
+      <form action="{{ url_for('views.shipments') }}">
+        <label class="search">{{ icon('search') }}<input name="q" aria-label="Search shipments" placeholder="Search shipments, customers…"></label>
       </form>
       {% endif %}
       <span class="today">Today, {{ today|local('%a %d %b') }}</span>
@@ -50,11 +51,13 @@
       </div>
     </div>
 
+    <div id="content" tabindex="-1">
     {% with messages = get_flashed_messages(with_categories=true) %}
-      {% if messages %}<div class="flashes">{% for cat, msg in messages %}<div class="flash {{ cat }}">{{ msg }}</div>{% endfor %}</div>{% endif %}
+      {% if messages %}<div class="flashes">{% for cat, msg in messages %}<div class="flash {{ cat }}" role="{{ 'alert' if cat == 'error' else 'status' }}">{{ msg }}</div>{% endfor %}</div>{% endif %}
     {% endwith %}
 
     {% block content %}{% endblock %}
+    </div>
   </main>
 </div>
 <script>
@@ -62,6 +65,12 @@
 const lock = (form, on) => form.querySelectorAll('button[type=submit]').forEach(b => { b.disabled = on; });
 document.addEventListener('submit', e => {
   if (!e.defaultPrevented && e.target.method === 'post') setTimeout(() => lock(e.target, true));
+});
+// The menu of a row closes with Escape, or with a click somewhere else.
+document.addEventListener('click', e => document.querySelectorAll('.menu[open]').forEach(m => { if (!m.contains(e.target)) m.open = false; }));
+document.addEventListener('keydown', e => {
+  const menu = e.key === 'Escape' && document.querySelector('.menu[open]');
+  if (menu) { menu.open = false; menu.querySelector('summary').focus(); }
 });
 addEventListener('pageshow', e => { if (e.persisted) document.querySelectorAll('form').forEach(f => lock(f, false)); });
 </script>

@@ -37,11 +37,11 @@
     <div class="card">
       <div class="card-head" style="overflow-wrap:anywhere"><h2>{{ selected.filename }}</h2><span class="hint">{{ selected.depot }} · {{ selected.uploaded_at|local }}</span></div>
       <div class="mini-stats">
-        <div class="mini"><div class="n">{{ selected.total_rows }}</div><div class="l">Rows read</div></div>
-        <div class="mini good"><div class="n">{{ selected.accepted }}</div><div class="l">Accepted</div></div>
-        <div class="mini bad"><div class="n">{{ selected.rejected }}</div><div class="l">Rejected</div></div>
+        <div class="mini"><div class="n">{{ '{:,}'.format(selected.total_rows) }}</div><div class="l">Rows read</div></div>
+        <div class="mini good"><div class="n">{{ '{:,}'.format(selected.accepted) }}</div><div class="l">Accepted</div></div>
+        <div class="mini bad"><div class="n">{{ '{:,}'.format(selected.rejected) }}</div><div class="l">Rejected</div></div>
       </div>
-      {% if via_s3 %}<p class="sub">Accepted rows go through the queue. One that was already recorded is not saved again.</p>{% endif %}
+      {% if via_s3 %}<p class="sub" style="margin-bottom:14px">Accepted rows go through the queue. One that was already recorded is not saved again.</p>{% endif %}
       {% if rejected %}
       <table class="table">
         <thead><tr><th style="width:70px">Row</th><th>Reason</th><th>Raw data</th></tr></thead>
@@ -67,7 +67,7 @@
       {% for b in batches %}
         <a href="{{ url_for('views.import_page', batch=b.id) }}" style="display:flex;justify-content:space-between;padding:10px 0;border-bottom:1px solid var(--line)">
           <span style="min-width:0;overflow-wrap:anywhere"><b>{{ b.filename }}</b><br><span class="help">{{ b.depot }} · {{ b.uploaded_at|local }}</span></span>
-          <span style="flex:none"><span class="pill up">{{ b.accepted }} ok</span> {% if b.rejected %}<span class="pill down">{{ b.rejected }} bad</span>{% endif %}</span>
+          <span style="flex:none"><span class="pill up">{{ '{:,}'.format(b.accepted) }} ok</span> {% if b.rejected %}<span class="pill down">{{ '{:,}'.format(b.rejected) }} bad</span>{% endif %}</span>
         </a>
       {% else %}<p class="sub">No batches yet.</p>{% endfor %}
     </div>

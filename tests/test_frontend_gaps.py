@@ -243,7 +243,7 @@ def test_tc48_dashboard_counts_by_malaysian_day(client):
         (utcnow() + timedelta(hours=8)).date(), datetime.min.time()) - timedelta(hours=8))         # local midnight
     db.session.commit()
     today = (utcnow() + timedelta(hours=8)).strftime("%d %b")
-    assert f"{today}: 1 updates" in client.get("/").get_data(as_text=True) and s
+    assert f"{today}: 1 update<" in client.get("/").get_data(as_text=True) and s
 
 
 # ---------------------------------------------------------------- gap 6: Save pressed twice

@@ -25,9 +25,11 @@
 </svg>
 {%- endmacro %}
 
-{% macro delta(value, bad_up=False, light=False) -%}
+{% macro delta(value, bad_up=False) -%}
+{%- if value is none -%}<span class="pill flat">new</span>{%- else -%}
 {%- set good = (value >= 0) != bad_up -%}
-<span class="pill {{ 'flat' if value == 0 else ('up' if good else 'down') }}">{{ '↑' if value > 0 else ('↓' if value < 0 else '•') }} {{ '%.1f'|format(value|abs) }}%</span>
+<span class="pill {{ 'flat' if value == 0 else ('up' if good else 'down') }}">{{ '↑' if value > 0 else ('↓' if value < 0 else '•') }} {{ '&gt; 999'|safe if value > 999 else '%.1f'|format(value|abs) }}%</span>
+{%- endif -%}
 {%- endmacro %}
 
 {% macro counted(n, word) -%}

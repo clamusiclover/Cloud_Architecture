@@ -35,7 +35,7 @@
       <td data-label="After" class="long">{{ values(a.after_data) }}</td>
     </tr>
   {% else %}
-    <tr><td colspan="6" class="empty">No entries match.</td></tr>
+    <tr><td colspan="6" class="empty">{% if args.get('to') and args.get('from', '') > args['to'] %}The date in "From" is later than the date in "To".{% else %}No entries match.{% endif %}</td></tr>
   {% endfor %}
   </tbody>
 </table>

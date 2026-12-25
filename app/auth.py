@@ -58,7 +58,9 @@ class Sessions(SecureCookieSessionInterface):
 
 
 @bp.after_app_request
-def stay_on_https(response):
+def safe_headers(response):
+    """Stay on HTTPS (R17). No other website may show the app in a frame, and none learns which page a visitor came from."""
+    response.headers.update({"X-Frame-Options": "DENY", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "same-origin"})
     if came_over_https():
         response.headers["Strict-Transport-Security"] = "max-age=31536000"
     return response

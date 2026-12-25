@@ -42,7 +42,7 @@
         {% for m in s.milestones %}
         <li>
           <span class="node" style="background: {{ STATUS_COLORS[m.status] }}"></span>
-          <div><b>{{ STATUS_LABELS[m.status] }}</b> at {{ m.depot }}<span class="src">{{ m.source }}</span>
+          <div><b>{{ STATUS_LABELS[m.status] }}</b> at {{ m.depot }}<span class="src">{{ m.source if is_admin else SOURCE_LABELS.get(m.source, m.source) }}</span>
             {% if m.note %}<div class="note">{{ m.note }}</div>{% endif %}</div>
           <span class="when">{{ m.event_time|local }}</span>
         </li>

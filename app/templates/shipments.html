@@ -9,7 +9,7 @@
   {% for c in cards %}
   <a class="scard {{ c.cls }} {{ 'active' if args.get('status') == c.key }}" href="{{ url_for('views.shipments', status=c.key) }}">
     <div class="band">{{ c.label }}</div>
-    <div class="body"><span class="n">{{ c.value }}</span>
+    <div class="body"><span class="n">{{ '{:,}'.format(c.value) }}</span>
       <span class="meta">{{ delta(c.delta, c.get('bad_up', False)) }}<span>updates vs last week</span></span></div>
   </a>
   {% endfor %}

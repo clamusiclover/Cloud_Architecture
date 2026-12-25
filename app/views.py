@@ -2,6 +2,7 @@ import csv
 import io
 import json
 import math
+import re
 from datetime import datetime, timedelta
 from urllib.parse import urlencode
 
@@ -18,6 +19,9 @@ bp = Blueprint("views", __name__)
 PAGE_SIZE, AUDIT_PAGE_SIZE = 10, 50
 AUDIT_EXPORT = 20_000       # rows in one file, so that a year of entries does not fill the memory of the server
 
+# How an update reached the app. Administrators see the word that is stored, which the AWS demo needs.
+SOURCE_LABELS = {"seed": "sample data", "ui": "by hand", "ui-sqs": "by hand", "import": "depot file", "sqs": "depot file",
+                 "api": "other system", "api-sqs": "other system", "retry": "sent again"}
 STATUS_LABELS = {
     "CREATED": "Created", "DISPATCHED": "Dispatched", "IN_TRANSIT": "In transit",
     "ARRIVED": "Arrived", "DELIVERED": "Delivered", "PROBLEM": "Problem",
@@ -77,7 +81,7 @@ def inject_globals():
     if g.get("db_down"):
         return {"outage": False, "pending_count": 0, "today": utcnow(), "STATUS_LABELS": STATUS_LABELS}
     return {
-        "STATUS_LABELS": STATUS_LABELS, "STATUS_COLORS": STATUS_COLORS, "STATUSES": STATUSES,
+        "STATUS_LABELS": STATUS_LABELS, "SOURCE_LABELS": SOURCE_LABELS, "STATUS_COLORS": STATUS_COLORS, "STATUSES": STATUSES,
         "FILE_STATUSES": FILE_STATUSES, "PROBLEM_REASONS": PROBLEM_REASONS,
         "DEPOTS": current_app.config["DEPOTS"], "CATEGORIES": current_app.config["CATEGORIES"],
         "today": utcnow(), "outage": services.outage_enabled(),
@@ -86,8 +90,9 @@ def inject_globals():
 
 
 def pct_change(cur, prev):
+    """None if there was nothing before, because no percentage can say that."""
     if prev == 0:
-        return 100.0 if cur else 0.0
+        return None if cur else 0.0
     return round((cur - prev) / prev * 100, 1)
 
 
@@ -97,6 +102,12 @@ def weekly_change(statuses):
     updates = Milestone.query.filter(Milestone.status.in_(statuses))
     return pct_change(updates.filter(Milestone.event_time >= week).count(),
                       updates.filter(Milestone.event_time >= two_weeks, Milestone.event_time < week).count())
+
+
+def axis(largest):
+    """Round numbers from 0 to at least the largest value, in at most 5 steps."""
+    step = next(n * 10 ** e for e in range(20) for n in (1, 2, 5) if n * 10 ** e * 5 >= largest)
+    return [step * i for i in range(max(1, math.ceil(largest / step)) + 1)]
 
 
 def get_shipment_or_404(ref):
@@ -149,14 +160,9 @@ def dashboard():
     # Bar chart: status updates per day, last 8 days (Malaysian days)
     local_now = now + services.LOCAL_OFFSET
     days = [(local_now - timedelta(days=i)).date() for i in range(7, -1, -1)]
-    start = datetime.combine(days[0], datetime.min.time()) - services.LOCAL_OFFSET
-    rows = Milestone.query.with_entities(Milestone.event_time).filter(Milestone.event_time >= start).all()
-    per_day = {d: 0 for d in days}
-    for (t,) in rows:
-        day = (t + services.LOCAL_OFFSET).date()
-        if day in per_day:
-            per_day[day] += 1
-    bars = [{"label": d.strftime("%d %b"), "value": per_day[d]} for d in days]
+    midnight = [datetime.combine(d, datetime.min.time()) - services.LOCAL_OFFSET for d in days]
+    bars = [{"label": d.strftime("%d %b"), "value": count_since(Milestone.query, Milestone.event_time, start, start + timedelta(days=1))}
+            for d, start in zip(days, midnight)]
 
     # Donut: shipments by current status
     donut, acc = [], 0.0
@@ -171,8 +177,7 @@ def dashboard():
     for d in donut:
         d["dash"] = round(d["frac"] * circ, 2)
         d["offset"] = round(-d["start"] * circ, 2)
-    step = max(1, math.ceil(max([b["value"] for b in bars] + [1]) / 4))
-    y_ticks = [step * i for i in range(5)]
+    y_ticks = axis(max(b["value"] for b in bars))
 
     awaiting = by_status.get("CREATED", 0)
     queue = services.queue_counts() or {}
@@ -189,6 +194,12 @@ def plain(name):
     return " ".join(name.split()).casefold()
 
 
+def typed_ref(text):
+    """A customer may leave out SHP, the dash or the zeros in front."""
+    number = re.fullmatch(r"(?:SHP[\s\u2010-\u2015-]*)?(\d{1,6})", text.strip().upper(), re.ASCII)
+    return f"SHP-{int(number[1]):06d}" if number else text.strip()
+
+
 @bp.route("/track", methods=["GET", "POST"])
 def track():
     """The customer gives the parcel number and the customer name (A2 Section 8.4). A wrong number and a wrong
@@ -197,7 +208,7 @@ def track():
         raise services.DatabaseDown("tracking")
     if request.method == "GET":
         return render_template("track.html")
-    ref = request.form.get("ref", "").strip().upper()
+    ref = typed_ref(request.form.get("ref", ""))
     shipment = Shipment.query.filter_by(shipment_ref=ref).first()
     if not shipment or plain(request.form.get("name", "")) != plain(shipment.customer_name):
         return render_template("track.html", not_found=True), 404
@@ -210,9 +221,8 @@ def filtered_shipments():
     q = Shipment.query
     term = request.args.get("q", "").strip()
     if term:
-        like = f"%{term}%"
-        q = q.filter(or_(Shipment.shipment_ref.ilike(like), Shipment.customer_name.ilike(like),
-                         Shipment.customer_phone.ilike(like), Shipment.destination.ilike(like)))
+        q = q.filter(or_(*(col.icontains(term, autoescape=True) for col in (
+            Shipment.shipment_ref, Shipment.customer_name, Shipment.customer_phone, Shipment.destination))))
     status = request.args.get("status", "").upper()
     if status:
         q = q.filter(Shipment.current_status.in_(STATUS_GROUPS.get(status, [status])))
