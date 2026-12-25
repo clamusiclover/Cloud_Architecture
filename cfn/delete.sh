@@ -58,12 +58,17 @@ delete_events_stack() {
 
 in_oregon delete_stack 6
 
+# A copy that a restore test left behind would keep the network of stack 2 in use
+if aws rds delete-db-instance --db-instance-identifier "$PROJECT-restore-test" --skip-final-snapshot \
+    --delete-automated-backups >/dev/null 2>&1; then echo "Deleting the copy of the last restore test"; fi
+
 empty_vault "$PROJECT-vault"
 delete_stack 5
 delete_stack 4
 # CloudTrail can write one more file after its bucket is emptied. The first try still
 # deletes the trail itself, so the bucket stays empty for the second try.
 delete_events_stack || delete_events_stack
+aws rds wait db-instance-deleted --db-instance-identifier "$PROJECT-restore-test"
 delete_stack 2
 delete_stack 1
 

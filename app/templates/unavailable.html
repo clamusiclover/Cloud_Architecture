@@ -1,14 +1,6 @@
-<!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>{{ 'Update accepted' if saved else 'Database unavailable' }} · LogiTrack</title>
-  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
-</head>
-<body class="login-page">
-  <main class="login-box">
+{% extends "card.html" %}
+{% block title %}{{ 'Update accepted' if saved else 'Database unavailable' }}{% endblock %}
+{% block card %}
     <div class="card" role="status">
       {% if saved %}
       <h1>Your update is safe</h1>
@@ -20,6 +12,4 @@
       <a class="btn btn-dark" href="{{ url_for('views.dashboard') }}">Try again</a>
       {% endif %}
     </div>
-  </main>
-</body>
-</html>
+{% endblock %}

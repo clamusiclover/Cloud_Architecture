@@ -1,19 +1,22 @@
 import csv
 import io
+import json
 import math
 from datetime import datetime, timedelta
+from urllib.parse import urlencode
 
 from flask import (Blueprint, Response, abort, current_app, flash, g, jsonify, redirect, render_template,
                    request, session, url_for)
 from sqlalchemy import func, or_
 
 from . import services
-from .auth import MIN_PASSWORD, is_api, password_mark, roles, save_user, switch_account
+from .auth import MIN_PASSWORD, is_api, password_mark, reset_second_step, roles, save_user, switch_account
 from .models import (DB_DOWN, FILE_STATUSES, PROBLEM_REASONS, ROLES, STATUSES, AuditLog, ImportBatch, Milestone,
                      RejectedRow, RetryItem, Shipment, User, db, local_iso, utcnow)
 
 bp = Blueprint("views", __name__)
-PAGE_SIZE = 10
+PAGE_SIZE, AUDIT_PAGE_SIZE = 10, 50
+AUDIT_EXPORT = 20_000       # rows in one file, so that a year of entries does not fill the memory of the server
 
 STATUS_LABELS = {
     "CREATED": "Created", "DISPATCHED": "Dispatched", "IN_TRANSIT": "In transit",
@@ -32,7 +35,7 @@ CUSTOMER_STATUS = {
 STATUS_GROUPS = {"ON_THE_WAY": ["DISPATCHED", "IN_TRANSIT"]}
 STATUS_COLORS = {
     "CREATED": "#7C8CF8", "DISPATCHED": "#F2995E", "IN_TRANSIT": "#F6CD55",
-    "ARRIVED": "#F27B7B", "DELIVERED": "#5BD88A", "PROBLEM": "#2F3036",
+    "ARRIVED": "#5CBFCD", "DELIVERED": "#5BD88A", "PROBLEM": "#2F3036",
 }
 
 
@@ -42,6 +45,31 @@ def local_time(value, fmt="%d %b %Y, %H:%M"):
     if isinstance(value, str):
         value = datetime.fromisoformat(value)
     return (value + services.LOCAL_OFFSET).strftime(fmt)
+
+
+@bp.app_template_global()
+def url_with(path=None, **changes):
+    """This page with some filters changed. None removes a filter. It starts on page 1 again, unless a page is given."""
+    args = {k: v for k, v in request.args.items() if k != "page" and k not in changes}
+    args.update((k, v) for k, v in changes.items() if v is not None)
+    return f"{path or request.path}?{urlencode(args)}"
+
+
+def one_page(q, size):
+    """The rows of the page in the address, with its number and the number of all pages and rows."""
+    total = q.count()
+    pages = max(1, math.ceil(total / size))
+    page = min(max(1, request.args.get("page", 1, type=int)), pages)
+    return {"items": q.offset((page - 1) * size).limit(size).all(), "total": total, "page": page, "pages": pages}
+
+
+def csv_file(name, header, rows):
+    """A download. Excel runs a cell that starts with one of these signs as a formula, so it gets a quote mark in front."""
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow(header)
+    w.writerows([f"'{v}" if str(v).startswith(("=", "+", "-", "@", "\t", "\r")) else v for v in row] for row in rows)
+    return Response(buf.getvalue(), mimetype="text/csv", headers={"Content-Disposition": f"attachment; filename={name}"})
 
 
 @bp.app_context_processor
@@ -63,11 +91,28 @@ def pct_change(cur, prev):
     return round((cur - prev) / prev * 100, 1)
 
 
+def weekly_change(statuses):
+    """How many more updates with these statuses there were in the last 7 days than in the 7 days before, in percent."""
+    week, two_weeks = utcnow() - timedelta(days=7), utcnow() - timedelta(days=14)
+    updates = Milestone.query.filter(Milestone.status.in_(statuses))
+    return pct_change(updates.filter(Milestone.event_time >= week).count(),
+                      updates.filter(Milestone.event_time >= two_weeks, Milestone.event_time < week).count())
+
+
 def get_shipment_or_404(ref):
     s = Shipment.query.filter_by(shipment_ref=ref).first()
     if not s:
         abort(404)
     return s
+
+
+@bp.app_errorhandler(404)
+def not_found(exc):
+    if is_api():
+        return jsonify(error="this address does not exist"), 404
+    if not g.get("user"):
+        return exc
+    return render_template("not_found.html", ref=(request.view_args or {}).get("ref")), 404
 
 
 # ------------------------------------------------------------------ dashboard
@@ -86,10 +131,6 @@ def dashboard():
 
     new_cur = count_since(Shipment.query, Shipment.created_at, week)
     new_prev = count_since(Shipment.query, Shipment.created_at, prev_week, week)
-    deliv_cur = count_since(Milestone.query.filter_by(status="DELIVERED"), Milestone.event_time, week)
-    deliv_prev = count_since(Milestone.query.filter_by(status="DELIVERED"), Milestone.event_time, prev_week, week)
-    disp_cur = count_since(Milestone.query.filter_by(status="DISPATCHED"), Milestone.event_time, week)
-    disp_prev = count_since(Milestone.query.filter_by(status="DISPATCHED"), Milestone.event_time, prev_week, week)
     rej_cur = db.session.query(func.coalesce(func.sum(ImportBatch.rejected), 0)).filter(ImportBatch.uploaded_at >= week).scalar()
     rej_prev = db.session.query(func.coalesce(func.sum(ImportBatch.rejected), 0)).filter(
         ImportBatch.uploaded_at >= prev_week, ImportBatch.uploaded_at < week).scalar()
@@ -97,9 +138,9 @@ def dashboard():
     kpis = [
         {"label": "Total shipments", "value": total, "delta": pct_change(new_cur, new_prev), "primary": True,
          "href": url_for("views.shipments")},
-        {"label": "On the way", "value": on_the_way, "delta": pct_change(disp_cur, disp_prev),
+        {"label": "On the way", "value": on_the_way, "delta": weekly_change(STATUS_GROUPS["ON_THE_WAY"]),
          "href": url_for("views.shipments", status="ON_THE_WAY")},
-        {"label": "Delivered", "value": by_status.get("DELIVERED", 0), "delta": pct_change(deliv_cur, deliv_prev),
+        {"label": "Delivered", "value": by_status.get("DELIVERED", 0), "delta": weekly_change(["DELIVERED"]),
          "href": url_for("views.shipments", status="DELIVERED")},
         {"label": "Rejected rows", "value": rej_cur, "delta": pct_change(rej_cur, rej_prev), "bad_up": True, "writers_only": True,
          "href": url_for("views.import_page")},
@@ -171,7 +212,7 @@ def filtered_shipments():
     if term:
         like = f"%{term}%"
         q = q.filter(or_(Shipment.shipment_ref.ilike(like), Shipment.customer_name.ilike(like),
-                         Shipment.destination.ilike(like)))
+                         Shipment.customer_phone.ilike(like), Shipment.destination.ilike(like)))
     status = request.args.get("status", "").upper()
     if status:
         q = q.filter(Shipment.current_status.in_(STATUS_GROUPS.get(status, [status])))
@@ -187,49 +228,30 @@ def filtered_shipments():
 
 @bp.route("/shipments")
 def shipments():
-    q = filtered_shipments()
-    total = q.count()
-    pages = max(1, math.ceil(total / PAGE_SIZE))
-    page = min(max(1, request.args.get("page", 1, type=int)), pages)
-    items = q.offset((page - 1) * PAGE_SIZE).limit(PAGE_SIZE).all()
-
     by_status = dict(db.session.query(Shipment.current_status, func.count()).group_by(Shipment.current_status).all())
-    week_ago, two_weeks = utcnow() - timedelta(days=7), utcnow() - timedelta(days=14)
-
-    def ms_delta(statuses):
-        base = Milestone.query.filter(Milestone.status.in_(statuses))
-        cur = base.filter(Milestone.event_time >= week_ago).count()
-        prev = base.filter(Milestone.event_time >= two_weeks, Milestone.event_time < week_ago).count()
-        return pct_change(cur, prev)
-
     cards = [
         {"key": "CREATED", "label": "Awaiting dispatch", "value": by_status.get("CREATED", 0),
-         "delta": ms_delta(["CREATED"]), "cls": "c-blue"},
+         "delta": weekly_change(["CREATED"]), "cls": "c-blue"},
         {"key": "ON_THE_WAY", "label": "On the way", "value": by_status.get("DISPATCHED", 0) + by_status.get("IN_TRANSIT", 0),
-         "delta": ms_delta(STATUS_GROUPS["ON_THE_WAY"]), "cls": "c-orange"},
+         "delta": weekly_change(STATUS_GROUPS["ON_THE_WAY"]), "cls": "c-orange"},
         {"key": "ARRIVED", "label": "Arrived at depot", "value": by_status.get("ARRIVED", 0),
-         "delta": ms_delta(["ARRIVED"]), "cls": "c-yellow"},
+         "delta": weekly_change(["ARRIVED"]), "cls": "c-teal"},
         {"key": "DELIVERED", "label": "Delivered", "value": by_status.get("DELIVERED", 0),
-         "delta": ms_delta(["DELIVERED"]), "cls": "c-green"},
+         "delta": weekly_change(["DELIVERED"]), "cls": "c-green"},
         {"key": "PROBLEM", "label": "Problem", "value": by_status.get("PROBLEM", 0),
-         "delta": ms_delta(["PROBLEM"]), "cls": "c-dark", "bad_up": True},
+         "delta": weekly_change(["PROBLEM"]), "cls": "c-dark", "bad_up": True},
     ]
     active_filters = [(k, request.args[k]) for k in ("status", "category", "origin_depot", "q") if request.args.get(k)]
-    return render_template("shipments.html", items=items, total=total, page=page, pages=pages,
-                           cards=cards, active_filters=active_filters, args=request.args)
+    return render_template("shipments.html", cards=cards, active_filters=active_filters, args=request.args,
+                           **one_page(filtered_shipments(), PAGE_SIZE))
 
 
 @bp.route("/shipments/export.csv")
 def export_csv():
-    buf = io.StringIO()
-    w = csv.writer(buf)
-    w.writerow(["shipment_ref", "customer_name", "origin_depot", "destination", "category",
-                "weight_kg", "current_status", "updated_at"])
-    for s in filtered_shipments().all():
-        w.writerow([s.shipment_ref, s.customer_name, s.origin_depot, s.destination, s.category,
-                    s.weight_kg, s.current_status, local_iso(s.updated_at)])
-    return Response(buf.getvalue(), mimetype="text/csv",
-                    headers={"Content-Disposition": "attachment; filename=shipments.csv"})
+    return csv_file("shipments.csv", ["shipment_ref", "customer_name", "origin_depot", "destination", "category",
+                                      "weight_kg", "current_status", "updated_at"],
+                    ([s.shipment_ref, s.customer_name, s.origin_depot, s.destination, s.category,
+                      s.weight_kg, s.current_status, local_iso(s.updated_at)] for s in filtered_shipments()))
 
 
 # ------------------------------------------------------------------ create / edit / delete
@@ -471,13 +493,50 @@ def user_switch(username):
     return redirect(url_for("views.users"))
 
 
+@bp.route("/users/<username>/reset-step", methods=["POST"])
+@roles("admin")
+def user_reset_step(username):
+    reset_second_step(User.query.filter_by(username=username).first_or_404())
+    flash(f"{username} connects a new authenticator app at the next sign-in.", "ok")
+    return redirect(url_for("views.users"))
+
+
 # ------------------------------------------------------------------ audit log
+def day_start(text):
+    """The start of a Malaysian day like "2026-12-25", in UTC."""
+    day = datetime.strptime(text, "%Y-%m-%d")
+    if not 2000 <= day.year < 9999:
+        raise ValueError(text)
+    return day - services.LOCAL_OFFSET
+
+
+def filtered_audit():
+    q = AuditLog.query
+    entity, who = (request.args.get(k, "").strip() for k in ("entity", "who"))
+    first, last = (request.args.get(k, type=day_start) for k in ("from", "to"))
+    if entity:
+        q = q.filter_by(entity=entity)
+    if who:
+        q = q.filter(AuditLog.who.startswith(who, autoescape=True))
+    if first:
+        q = q.filter(AuditLog.at >= first)
+    if last:
+        q = q.filter(AuditLog.at < last + timedelta(days=1))
+    return q.order_by(AuditLog.id.desc())
+
+
 @bp.route("/audit")
 @roles("admin")
 def audit_page():
-    entity = request.args.get("entity", "").strip()
-    q = AuditLog.query
-    if entity:
-        q = q.filter_by(entity=entity)
-    return render_template("audit.html", entity=entity, total=q.count(),
-                           items=q.order_by(AuditLog.id.desc()).limit(100).all())
+    return render_template("audit.html", args=request.args, limit=AUDIT_EXPORT,
+                           **one_page(filtered_audit(), AUDIT_PAGE_SIZE))
+
+
+@bp.route("/audit/export.csv")
+@roles("admin")
+def audit_export():
+    def text(data):
+        return json.dumps(data, ensure_ascii=False) if data else ""
+    return csv_file("audit_log.csv", ["time_malaysia", "who", "action", "on", "before", "after"],
+                    ([local_iso(a.at), a.who, a.action, a.entity, text(a.before_data), text(a.after_data)]
+                     for a in filtered_audit().limit(AUDIT_EXPORT)))

@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_macros.html" import icon, counted, pager with context %}
 {% block title %}Audit log{% endblock %}
 {% macro values(data) -%}
 {% if data %}{% for k, v in data.items() %}<div><span class="muted">{{ k }}</span> {{ '—' if v is none else (v|local if k == 'event_time' else v) }}</div>{% endfor %}{% else %}—{% endif %}
@@ -9,17 +10,24 @@
   <p class="sub">Who changed what, and when. Entries can be added but not edited or deleted.</p>
 </div></div>
 <form class="toolbar" method="get">
-  <label class="search" style="width:260px"><input name="entity" aria-label="Shipment number" placeholder="Shipment no., e.g. SHP-000001" value="{{ entity }}"></label>
+  <label class="search" style="width:260px"><input name="entity" aria-label="Shipment number" placeholder="Shipment no., e.g. SHP-000001" value="{{ args.get('entity', '') }}"></label>
+  <label class="search" style="width:190px"><input name="who" aria-label="Who made the change" placeholder="Who, e.g. operator1" value="{{ args.get('who', '') }}"></label>
+  <label class="search date">From <input type="date" name="from" value="{{ args.get('from', '') }}"></label>
+  <label class="search date">To <input type="date" name="to" value="{{ args.get('to', '') }}"></label>
   <button class="btn btn-dark btn-sm" type="submit">Filter</button>
-  {% if entity %}<a class="link-btn" href="{{ url_for('views.audit_page') }}">Show all</a>{% endif %}
-  <span class="count"><b>{{ total }}</b> entries{% if total > items|length %}, newest {{ items|length }} shown{% endif %}</span>
+  {% if args %}<a class="link-btn" href="{{ url_for('views.audit_page') }}">Show all</a>{% endif %}
+  <a class="link-btn" href="{{ url_with(url_for('views.audit_export')) }}" title="The newest {{ '{:,}'.format(limit) }} entries that match. Choose dates for older ones.">{{ icon('export') }} Export</a>
 </form>
+<div class="filters">
+  <span class="count">{{ '{:,}'.format(total) }} {{ 'entry' if total == 1 else 'entries' }}, newest first</span>
+  {{ pager(page, pages) }}
+</div>
 <table class="table">
   <thead><tr><th>Time (Malaysia)</th><th>Who</th><th>Action</th><th>On</th><th>Before</th><th>After</th></tr></thead>
   <tbody>
   {% for a in items %}
     <tr>
-      <td data-label="Time">{{ a.at|local('%d.%m.%Y') }}<div class="muted">{{ a.at|local('%H:%M:%S') }}</div></td>
+      <td data-label="Time">{{ a.at|local('%d %b %Y') }}<div class="muted">{{ a.at|local('%H:%M:%S') }}</div></td>
       <td data-label="Who" class="strong long">{{ a.who }}</td>
       <td data-label="Action">{{ a.action }}</td>
       <td data-label="On" class="long"><a href="{{ url_for('views.audit_page', entity=a.entity) }}">{{ a.entity }}</a></td>
@@ -27,7 +35,7 @@
       <td data-label="After" class="long">{{ values(a.after_data) }}</td>
     </tr>
   {% else %}
-    <tr><td colspan="6" class="empty">No entries yet.</td></tr>
+    <tr><td colspan="6" class="empty">No entries match.</td></tr>
   {% endfor %}
   </tbody>
 </table>

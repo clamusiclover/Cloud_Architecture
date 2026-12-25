@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block title %}Not found{% endblock %}
+{% block content %}
+<div class="page-head"><div>
+  <h1>{{ 'We could not find ' ~ ref if ref else 'This page does not exist' }}</h1>
+  <p class="sub">{{ 'Check the number, or search for the customer name at the top of this page.' if ref else 'The address may be wrong, or the page was removed.' }}</p>
+</div></div>
+<a class="btn btn-dark" href="{{ url_for('views.shipments') }}">Go to the shipment list</a>
+{% endblock %}

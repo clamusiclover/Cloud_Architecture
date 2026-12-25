@@ -1,4 +1,4 @@
-{% from "_macros.html" import icon with context %}<!doctype html>
+{% from "_macros.html" import icon, counted with context %}<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
@@ -11,8 +11,8 @@
 <body>
 {% set ep = request.endpoint or '' %}
 <div class="app">
-  <aside class="sidebar">
-    <a class="logo" href="{{ url_for('views.dashboard') }}" title="LogiTrack">
+  <nav class="sidebar" aria-label="Main menu">
+    <a class="logo" href="{{ url_for('views.dashboard') }}" aria-label="LogiTrack, Dashboard">
       <svg viewBox="0 0 40 40" width="40" height="40" aria-hidden="true">
         <rect width="40" height="40" rx="12" fill="#2f3036"/>
         <path d="M9 26c4-9 9-12 22-13" stroke="#8f86ff" stroke-width="3" fill="none" stroke-linecap="round"/>
@@ -20,30 +20,29 @@
         <circle cx="31" cy="13" r="3" fill="#fff"/><circle cx="9" cy="26" r="3" fill="#8f86ff"/>
       </svg>
     </a>
-    <a class="nav-link {{ 'active' if ep == 'views.dashboard' }}" href="{{ url_for('views.dashboard') }}" title="Dashboard">{{ icon('pie') }}</a>
-    <a class="nav-link {{ 'active' if ep.startswith('views.shipment') }}" href="{{ url_for('views.shipments') }}" title="Shipments">{{ icon('list') }}</a>
+    <a class="nav-link"{% if ep == 'views.dashboard' %} aria-current="page"{% endif %} href="{{ url_for('views.dashboard') }}">{{ icon('pie') }}<span>Dashboard</span></a>
+    <a class="nav-link"{% if ep.startswith('views.shipment') %} aria-current="page"{% endif %} href="{{ url_for('views.shipments') }}">{{ icon('list') }}<span>Shipments</span></a>
     {% if can_write %}
-    <a class="nav-link {{ 'active' if ep == 'views.import_page' }}" href="{{ url_for('views.import_page') }}" title="Import depot batch">{{ icon('upload') }}</a>
-    <a class="nav-link {{ 'active' if ep.startswith('views.retry') }}" href="{{ url_for('views.retry_page') }}" title="Retry queue">{{ icon('retry') }}</a>
+    <a class="nav-link"{% if ep == 'views.import_page' %} aria-current="page"{% endif %} href="{{ url_for('views.import_page') }}">{{ icon('upload') }}<span>Import</span></a>
+    <a class="nav-link"{% if ep.startswith('views.retry') %} aria-current="page"{% endif %} href="{{ url_for('views.retry_page') }}">{{ icon('retry') }}<span>Retry queue</span></a>
     {% endif %}
     {% if is_admin %}
-    <a class="nav-link {{ 'active' if ep.startswith('views.user') }}" href="{{ url_for('views.users') }}" title="Users">{{ icon('users') }}</a>
-    <a class="nav-link {{ 'active' if ep == 'views.audit_page' }}" href="{{ url_for('views.audit_page') }}" title="Audit log">{{ icon('shield') }}</a>
+    <a class="nav-link"{% if ep.startswith('views.user') %} aria-current="page"{% endif %} href="{{ url_for('views.users') }}">{{ icon('users') }}<span>Users</span></a>
+    <a class="nav-link"{% if ep == 'views.audit_page' %} aria-current="page"{% endif %} href="{{ url_for('views.audit_page') }}">{{ icon('shield') }}<span>Audit log</span></a>
     {% endif %}
-    <div class="spacer"></div>
-    <a class="nav-link" href="{{ url_for('api.health') }}" title="Health check (used by the ALB)">{{ icon('pulse') }}</a>
-  </aside>
+  </nav>
 
   <main class="main">
     <div class="topbar">
+      {% if ep != 'views.shipments' %}
       <form class="search" action="{{ url_for('views.shipments') }}">
-        {{ icon('search') }}<input name="q" placeholder="Search shipments, customers…" value="{{ request.args.get('q', '') if ep == 'views.shipments' else '' }}">
+        {{ icon('search') }}<input name="q" aria-label="Search shipments" placeholder="Search shipments, customers…">
       </form>
+      {% endif %}
       <span class="today">Today, {{ today|local('%a %d %b') }}</span>
       <div class="right">
         {% if outage and is_admin %}<a class="outage-badge" href="{{ url_for('views.retry_page') }}">Simulated outage ON</a>{% endif %}
-        {% if is_admin %}<a class="icon-btn" href="{{ url_for('views.retry_page') }}" title="Settings &amp; failure injection">{{ icon('settings') }}</a>{% endif %}
-        {% if can_write %}<a class="icon-btn" href="{{ url_for('views.retry_page') }}" title="Pending retries">{{ icon('bell') }}
+        {% if can_write %}<a class="icon-btn" href="{{ url_for('views.retry_page') }}" title="Updates waiting in the backup list" aria-label="{{ counted(pending_count, 'update') }} waiting in the backup list">{{ icon('bell') }}
           {% if pending_count %}<span class="dot">{{ pending_count }}</span>{% endif %}</a>{% endif %}
         <div class="avatar" aria-hidden="true">{{ user.username[:2]|upper }}</div>
         <div class="who">{{ user.username }}<span>{{ ROLE_LABELS[user.role] }}</span></div>

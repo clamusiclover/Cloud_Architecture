@@ -100,8 +100,8 @@ Resources:
       VPCSecurityGroups:
         - !ImportValue { "Fn::Sub": "${ProjectName}-DbSgId" }
       PubliclyAccessible: false
-      BackupRetentionPeriod: 1      # automated backups on (evidence), kept short
-      DeleteAutomatedBackups: true
+      BackupRetentionPeriod: 35     # daily backup and restore to any second of the last 35 days (R24)
+      DeleteAutomatedBackups: true  # lab: they go when the stack is deleted
       Tags:
         - { Key: Name, Value: !Sub "${ProjectName}-db" }
         - { Key: Project, Value: CT141-S04 }

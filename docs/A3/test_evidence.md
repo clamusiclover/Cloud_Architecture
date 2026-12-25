@@ -1,6 +1,6 @@
 # A3 test cases and evidence
 
-**Status: 28 of 29 lab tests passed on 25 December 2026.** Still to run: L15. The graphs are in UTC, 8 hours behind. Times are Malaysian time. The screenshots still have to be added. Fill in "Actual", "Result" and "Screenshot" during the lab session. Name screenshots `A3_<member>_<topic>_<nn>.png`.
+**Status: 28 of 29 lab tests passed on 25 December 2026.** Still to run: L15, and L30 to L37, which were added after the update for the open requirements. The graphs are in UTC, 8 hours behind. Times are Malaysian time. The screenshots still have to be added. Fill in "Actual", "Result" and "Screenshot" during the lab session. Name screenshots `A3_<member>_<topic>_<nn>.png`.
 
 ## What the brief asks for
 
@@ -54,6 +54,35 @@ curl -b jar http://<alb-dns-name>/api/shipments/SHP-000500
 | L28 | R1, R4 | Upload a file with `event_time` in Malaysian time. Then record a Problem with the reason Damaged on one of its parcels | The history shows the same times as the file. The parcel shows Problem with its reason, and the tracking page says that there is a problem without the reason | A 5-row file with Malaysian times was uploaded at 13:44. 3 rows were accepted, and the history showed 13:05 and 13:20, the same as the file. A row with a time in the future and a row with PROBLEM were refused with a reason. Then `SHP-030001` got Problem with the reason Damaged within 8 seconds, source `ui-sqs`. The tracking page showed the problem without the reason. | Pass | |
 | L29 | R15 | Stop the RDS instance. Open the sign-in page and `/track` and record milestones, about 2 requests a second for one minute. Then start RDS again | Every request gets an answer. Most take less than 1 second, and none much more than 3. The pages say that the database is down, and the milestones are accepted and appear after recovery. The pages work again within about 15 seconds after the database is back | The database was down from 14:20:43 to 14:28:31. From 14:22:11, 571 requests to the sign-in page, `/track` and `/health` were sent, about 1.5 a second. All were answered with 503 and a clear message, half of them within 0.53 second, which is mostly the distance to the US. 84 of them took more than 3 seconds, and the slowest took 4.0. As `admin1`, 40 milestones were sent through the API in 80 seconds. All got 202, the slowest after 3.3 seconds. The pages worked again at 14:28:31, and no request failed after that. All 40 milestones were saved between 14:28:36 and 14:28:38, once each and in the order in which the app accepted them. The failed list did not grow, and the same two servers kept running. | Pass | |
 
+| L30 | R17 | Open the HTTPS address, try TLS 1.1 and TLS 1.2, and open the old HTTP address (commands below) | TLS 1.2 works and TLS 1.1 is refused. The HTTP address redirects to HTTPS. The session cookie has the mark `Secure` | | | |
+| L31 | R19 | Sign in as `admin1`, connect an authenticator app, sign out and sign in again. Sign in as `operator1` | `admin1` needs a new code every time, `operator1` does not. The audit log shows the connected phone | | | |
+| L32 | R19 | Type a wrong password five times for a test user, then the right one. Then set a new password as `admin1` | The right password is refused for 15 minutes. The new password works at once. The lock is in the audit log | | | |
+| L33 | R10, R20 | Repeat L26 over HTTPS, and open `/track` from a second internet address at the same time | The first address gets 429 with "Too many tries". The second one keeps working | | | |
+| L34 | R14 | Repeat L11 with the faster health check | Fewer failed requests than the 12 in L11, and a healthy new server within about 3 minutes | | | |
+| L35 | R24 | `bash cfn/restore-test.sh` | It prints `PASSED`: no history row and no audit entry is missing in the restored copy. The copy is deleted | | | |
+| L36 | R18, R22 | Show the encryption of the database, disks, bucket, queue and backups, and the versions of the system, Python and MySQL (commands below) | Everything is encrypted. Every version is still supported, and no security update is open | | | |
+| L37 | R28 | Keep the servers busy until a third one starts, then stop | Auto Scaling goes from 2 to 3 servers above 60% CPU, and back to 2 when it is quiet | | | |
+
+**HTTPS (L30).**
+
+```bash
+APP=https://<app-url>
+curl -s -o /dev/null -w '%{http_code}\n' --tlsv1.2 --tls-max 1.2 $APP/health     # 200
+curl -s -o /dev/null -w '%{http_code}\n' --tlsv1.0 --tls-max 1.1 $APP/health     # 000, refused
+curl -sI http://<alb-dns-name>/login | grep -i location                         # https://...
+curl -s -D - -o /dev/null $APP/login | grep -i set-cookie                       # ... Secure; HttpOnly
+```
+
+**Encryption and versions (L36).**
+
+```bash
+aws rds describe-db-instances --db-instance-identifier logistics-poc-db --query 'DBInstances[0].[StorageEncrypted,EngineVersion,BackupRetentionPeriod]'
+aws ec2 describe-volumes --filters Name=tag:Project,Values=CT141-S04 --query 'Volumes[].[State,Encrypted]'
+aws rds describe-db-snapshots --db-instance-identifier logistics-poc-db --query 'DBSnapshots[].[SnapshotType,Status,Encrypted]'
+# on one server:
+/opt/logitrack/.venv/bin/python --version; grep PRETTY /etc/os-release; dnf updateinfo list --security --updates --releasever=latest | wc -l
+```
+
 **Largest batch (L23).** Run this on a laptop, then upload the file as `operator1`. The file has exactly 1,500 valid rows for 938 shipments, and SHP-010937 is the last one.
 
 ```bash
@@ -85,7 +114,7 @@ Write two or three sentences after the lab session: what passed, what failed and
 
 ## Local tests (not lab evidence)
 
-Run with `pytest` on 25 December 2026 with a fake queue: **162 of 162 passed** on a local MySQL 8.0.23 server, and 159 of 162 on SQLite, which skips TC61, TC74 and TC85. The numbers go from TC01 to TC104, and some tests run several times with different values. TC01 to TC23 also passed on MySQL 8.4.3 on 20 December. This does not replace the lab tests on RDS.
+Run with `pytest` on 25 December 2026 with a fake queue: **196 of 196 passed** on a local MySQL 8.0.23 server, and 193 of 196 on SQLite, which skips TC61, TC74 and TC85. The numbers go from TC01 to TC132, and some tests run several times with different values. TC01 to TC23 also passed on MySQL 8.4.3 on 20 December. This does not replace the lab tests on RDS.
 
 To run them on MySQL, set `TEST_DATABASE_URL` to an **empty test database**. The tests delete every table in it.
 
@@ -140,6 +169,13 @@ To run them on MySQL, set `TEST_DATABASE_URL` to an **empty test database**. The
 | TC99 to TC101 | Tracking page: the right number and name show the latest status and nothing private, every wrong entry gets the same answer, and "please try again" during a database outage |
 | TC102 | WAF has its own limit for the tracking page |
 | TC103 | Only one request waits for a stopped database. The others get an answer at once, updates go to the queue, and everything works again after the outage |
+| TC105 to TC111, TC132 | Second step for administrators: the codes follow RFC 6238, a phone is connected once, each code works once, the API asks for it too, and a lost phone can be reset |
+| TC112 to TC114 | Five wrong passwords or codes lock an account for 15 minutes, and a new password unlocks it |
+| TC115 | A database from before this update gets the new columns |
+| TC116 to TC119 | Audit log: every entry can be reached with filters and pages, days are Malaysian days, and the CSV export has no formulas |
+| TC120 to TC124 | A wrong address shows the way back, the depot of an arrival has to be chosen, both pages show the same weekly change, filters stay in every link, and a weight of 0 gets the right message |
+| TC125 to TC127 | HTTPS: a secure cookie, only the gateway reaches the app, and WAF counts visitors |
+| TC128 to TC131 | Backups and logs are kept as long as the reports say, a broken server is found within 10 seconds, the servers get a supported Python and updates, and a restored copy is compared row by row |
 | TC104 | A quick refusal, such as too many connections, does not keep the pages down |
 
 The loads of L23 and L24 were also tried on a laptop with MySQL 8.0.23, the real Lambda and worker code, and stand-ins for S3 and SQS. All 1,500 rows were saved in 30 seconds. A one-minute burst sent 501 updates a minute, and all 500 were saved within 3 seconds of the last request. The full 15 minutes were not run, and AWS will give different times. After the last code changes the one-minute burst was run again: 501 updates a minute, 500 of 500 saved 3 seconds after the last request.

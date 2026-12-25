@@ -48,7 +48,7 @@ Resources:
             ScheduleExpression: cron(0 3 * * ? *)   # 03:00 UTC = 11:00 MYT
             StartWindowMinutes: 60
             CompletionWindowMinutes: 180
-            Lifecycle: { DeleteAfterDays: 1 }     # Lab: keep cost and cleanup small
+            Lifecycle: { DeleteAfterDays: 35 }    # R24
       BackupPlanTags: { Project: CT141-S04, Owner: member3 }
 
   BackupSelection:

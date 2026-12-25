@@ -136,7 +136,7 @@ Resources:
     DeletionPolicy: Delete
     Properties:
       LogGroupName: !Sub "/aws/lambda/${ProjectName}-csv-validator"
-      RetentionInDays: 7
+      RetentionInDays: 90
 
   ValidatorFunction:
     Type: AWS::Lambda::Function
@@ -308,6 +308,26 @@ Resources:
         - { Key: Project, Value: CT141-S04 }
         - { Key: Owner, Value: !Ref Owner }
 
+  ImportsBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref ImportsBucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: TlsOnly
+            Effect: Deny
+            Principal: "*"
+            Action: s3:*
+            Resource: [!GetAtt ImportsBucket.Arn, !Sub "${ImportsBucket.Arn}/*"]
+            Condition: { NumericLessThan: { "s3:TlsVersion": 1.2 } }
+          - Sid: NoPlainHttp
+            Effect: Deny
+            Principal: "*"
+            Action: s3:*
+            Resource: [!GetAtt ImportsBucket.Arn, !Sub "${ImportsBucket.Arn}/*"]
+            Condition: { Bool: { "aws:SecureTransport": false } }
+
   TrailBucketPolicy:
     Type: AWS::S3::BucketPolicy
     Condition: CreateTrail
@@ -328,6 +348,12 @@ Resources:
             Resource: !Sub "${TrailBucket.Arn}/AWSLogs/${AWS::AccountId}/*"
             Condition:
               StringEquals: { "s3:x-amz-acl": bucket-owner-full-control }
+          - Sid: NoPlainHttp
+            Effect: Deny
+            Principal: "*"
+            Action: s3:*
+            Resource: [!GetAtt TrailBucket.Arn, !Sub "${TrailBucket.Arn}/*"]
+            Condition: { Bool: { "aws:SecureTransport": false } }
 
   Trail:
     Type: AWS::CloudTrail::Trail

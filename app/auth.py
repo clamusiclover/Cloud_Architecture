@@ -6,36 +6,64 @@ role may do follows Table 15 of the A2 report:
 * cs        look up shipments and their history
 * operator  the above, plus create shipments, import batches and record milestones
 * admin     the above, plus edit and delete shipments, manage users, failure injection and the audit log
+
+An administrator also needs a code from an authenticator app. Five wrong passwords or codes in a row lock
+the account for 15 minutes.
 """
 import hashlib
 import os
 import re
 import secrets
+import time
+from datetime import timedelta
 from functools import wraps
 from types import SimpleNamespace
 
 from flask import (Blueprint, flash, g, jsonify, redirect, render_template, request, session,
                    url_for)
+from flask.sessions import SecureCookieSessionInterface
+from sqlalchemy import or_
 from sqlalchemy.exc import IntegrityError
 from werkzeug.security import check_password_hash, generate_password_hash
 
-from . import services
+from . import second_step, services
 from .models import DB_DOWN, ROLES, User, db, utcnow
 
 bp = Blueprint("auth", __name__)
-
-PUBLIC = {"auth.login", "auth.api_login", "api.health", "static", "views.track"}
+PUBLIC = {"auth.login", "auth.login_code", "auth.api_login", "api.health", "static", "views.track"}
 # Still work while the database is down: the update goes to the queue (A2 Section 8.3)
 QUEUE_ONLY = {"views.milestone_add", "api.add_milestone"}
 ROLE_LABELS = {"operator": "Operator", "cs": "Customer service", "admin": "Administrator"}
 DEMO_USERS = {"operator1": "operator", "cs1": "cs", "admin1": "admin"}
 MIN_PASSWORD = 8
+MAX_TRIES, LOCK_TIME = 5, timedelta(minutes=15)
+CODE_TIME = 10 * 60         # seconds between the password and the code
+WRONG = "Wrong username or password. After 5 wrong tries you have to wait 15 minutes."
+WRONG_CODE = "This code is not right. Wait for the next one and try again. After 5 wrong tries you have to wait 15 minutes."
 USERNAME_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,59}")
 # Checked when the username is unknown, so a wrong username takes as long as a wrong password.
 _DUMMY_HASH = generate_password_hash(secrets.token_hex(8))
 
 
 # ---------------------------------------------------------------- who is signed in
+def came_over_https():
+    """Set by the HTTPS gateway, which overwrites what a visitor sends. Locally there is no gateway."""
+    return request.headers.get("X-Client-Proto") == "https"
+
+
+class Sessions(SecureCookieSessionInterface):
+    """A cookie from the HTTPS address is never sent over plain HTTP (R17)."""
+    def get_cookie_secure(self, app):
+        return came_over_https()
+
+
+@bp.after_app_request
+def stay_on_https(response):
+    if came_over_https():
+        response.headers["Strict-Transport-Security"] = "max-age=31536000"
+    return response
+
+
 def is_api():
     return request.path.startswith("/api/")
 
@@ -56,7 +84,8 @@ def require_login():
     except DB_DOWN:
         db.session.rollback()
         g.db_down = True
-    if g.user and (g.user.switched_off_at or session.get("pw") != password_mark(g.user)):
+    if g.user and (g.user.switched_off_at or session.get("pw") != password_mark(g.user)
+                   or needs_code(g.user) and not session.get("code_ok")):
         g.user = None
     if g.db_down:
         if request.endpoint in QUEUE_ONLY and uid and session.get("role"):
@@ -94,19 +123,53 @@ def roles(*allowed):
 
 
 # ---------------------------------------------------------------- sign in / out
-def sign_in(username, password):
-    """Start a session, or raise ValueError with the reason."""
+def needs_code(user):
+    return user.role == "admin"
+
+
+def count_wrong_try(user):
+    user.wrong_tries = User.wrong_tries + 1      # added by the database, so tries at the same moment all count
+    db.session.commit()
+    if user.wrong_tries >= MAX_TRIES:
+        user.wrong_tries, user.locked_until = 0, utcnow() + LOCK_TIME
+        services.write_audit("user", f"user:{user.username}", None, {"sign-in": "locked for 15 minutes"})
+        db.session.commit()
+
+
+def check_password(username, password):
+    """The user, or ValueError with the reason. A locked account gets the same answer as a wrong password,
+    so somebody who guesses does not learn that the last guess was right."""
     user = User.query.filter_by(username=str(username or "").strip().lower()).first()
     ok = check_password_hash(user.password_hash if user else _DUMMY_HASH, str(password or ""))
-    if not (user and ok):
-        raise ValueError("Wrong username or password.")
+    if not user or user.locked:
+        raise ValueError(WRONG)
+    if not ok:
+        count_wrong_try(user)
+        raise ValueError(WRONG)
     if user.switched_off_at:             # only said to somebody who knows the password
         raise ValueError("This account is switched off. Ask your administrator.")
+    return user
+
+
+def check_code(user, secret, code):
+    """Accept each code once, or raise ValueError."""
+    if user.locked:
+        raise ValueError(WRONG_CODE)
+    step = second_step.matching_step(secret, code)
+    if step and User.query.filter(User.id == user.id, or_(User.code_step.is_(None), User.code_step < step)).update(
+            {"code_step": step}, synchronize_session=False):
+        return
+    count_wrong_try(user)
+    raise ValueError(WRONG_CODE)
+
+
+def start_session(user):
+    user.wrong_tries = 0
+    db.session.commit()
     session.clear()
     session["uid"], session["name"], session["role"] = user.id, user.username, user.role
-    session["pw"] = password_mark(user)
+    session["pw"], session["code_ok"] = password_mark(user), needs_code(user)
     session.permanent = True             # ends after PERMANENT_SESSION_LIFETIME
-    return user
 
 
 def safe_next(target):
@@ -121,12 +184,49 @@ def safe_next(target):
 def login():
     if request.method == "POST":
         try:
-            sign_in(request.form.get("username"), request.form.get("password"))
-            return redirect(safe_next(request.args.get("next")))
+            user = check_password(request.form.get("username"), request.form.get("password"))
         except ValueError as exc:
             flash(str(exc), "error")
             return render_template("login.html"), 401
+        if needs_code(user):
+            session.clear()
+            session["half"] = [user.id, password_mark(user), int(time.time())]
+            return redirect(url_for("auth.login_code", next=request.args.get("next")))
+        start_session(user)
+        return redirect(safe_next(request.args.get("next")))
     return render_template("login.html")
+
+
+def half_signed_in():
+    """The administrator who has given the password in the last 10 minutes, but not the code yet."""
+    uid, mark, since = session.get("half", (0, "", 0))
+    user = db.session.get(User, uid) if uid and time.time() - since < CODE_TIME else None
+    return user if user and not user.switched_off_at and mark == password_mark(user) else None
+
+
+@bp.route("/login/code", methods=["GET", "POST"])
+def login_code():
+    """The second step. The first time, it shows the picture that connects the authenticator app."""
+    user = half_signed_in()
+    if not user:
+        session.clear()
+        flash("Please sign in again.", "error")
+        return redirect(url_for("auth.login", next=request.args.get("next")))
+    secret = user.code_secret or session.setdefault("new_secret", second_step.new_secret())
+    status = 200
+    if request.method == "POST":
+        try:
+            check_code(user, secret, request.form.get("code"))
+            if not user.code_secret:
+                user.code_secret = secret
+                services.write_audit("user", f"user:{user.username}", None, {"second step": "set up"}, who=user.username)
+            start_session(user)
+            return redirect(safe_next(request.args.get("next")))
+        except ValueError as exc:
+            flash(str(exc), "error")
+            status = 401
+    qr = None if user.code_secret else second_step.qr_code(user.username, secret)
+    return render_template("login_code.html", qr=qr, secret=secret if qr else None), status
 
 
 @bp.route("/logout", methods=["POST"])
@@ -137,13 +237,20 @@ def logout():
 
 @bp.route("/api/login", methods=["POST"])
 def api_login():
-    """Body: {username, password}. Sets the same session cookie as the web page."""
+    """Body: {username, password}, and code for an administrator. Sets the same session cookie as the web page."""
     data = request.get_json(force=True, silent=True)
     data = data if isinstance(data, dict) else {}
     try:
-        user = sign_in(data.get("username"), data.get("password"))
+        user = check_password(data.get("username"), data.get("password"))
+        if needs_code(user):
+            if not user.code_secret:
+                raise ValueError("Sign in on the web page once, to set up the second step.")
+            if not data.get("code"):
+                raise ValueError("An administrator also needs the 6-digit 'code' from the authenticator app.")
+            check_code(user, user.code_secret, data["code"])
     except ValueError as exc:
         return jsonify(error=str(exc)), 401
+    start_session(user)
     return jsonify(username=user.username, role=user.role)
 
 
@@ -176,6 +283,7 @@ def save_user(username, role, password, new=False):
     user.role = role
     if password:
         user.password_hash = generate_password_hash(password)
+        user.wrong_tries, user.locked_until = 0, None
     try:
         db.session.commit()
     except IntegrityError:               # somebody else added the same name a moment ago
@@ -193,6 +301,14 @@ def switch_account(user, on):
     services.write_audit("user", f"user:{user.username}", {"account": before}, {"account": after})
     user.switched_off_at = None if on else utcnow()
     db.session.commit()
+
+
+def reset_second_step(user):
+    """For a lost or new phone. The next sign-in shows a new picture to scan."""
+    if user.code_secret:
+        services.write_audit("user", f"user:{user.username}", {"second step": "set up"}, {"second step": "reset"})
+        user.code_secret = user.code_step = None
+        db.session.commit()
 
 
 def seed_users():

@@ -31,7 +31,7 @@ def login_as(app):
         db.session.commit()
         client = app.test_client()
         with client.session_transaction() as s:
-            s["uid"], s["pw"] = user.id, password_mark(user)
+            s["uid"], s["pw"], s["code_ok"] = user.id, password_mark(user), role == "admin"
         return client
     return make
 

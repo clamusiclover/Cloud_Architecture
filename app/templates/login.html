@@ -1,15 +1,6 @@
-<!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Sign in · LogiTrack</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
-</head>
-<body class="login-page">
-  <main class="login-box">
+{% extends "card.html" %}
+{% block title %}Sign in{% endblock %}
+{% block card %}
     <form class="card" method="post">
       <h1>LogiTrack</h1>
       <p class="sub">Sign in with your own account.</p>
@@ -24,6 +15,4 @@
       <p class="other">Waiting for a parcel? <a href="{{ url_for('views.track') }}">Track my parcel</a></p>
       <p class="help">Proof of concept with synthetic data only.</p>
     </form>
-  </main>
-</body>
-</html>
+{% endblock %}

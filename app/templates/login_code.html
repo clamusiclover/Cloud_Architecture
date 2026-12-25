@@ -1,0 +1,27 @@
+{% extends "card.html" %}
+{% block title %}Second step{% endblock %}
+{% block card %}
+    <form class="card" method="post">
+      <h1>Second step</h1>
+      {% if qr %}
+      <p class="sub">Administrators need a code from their phone. Connect your authenticator app once.</p>
+      <ol class="steps">
+        <li>Open an authenticator app, for example Google Authenticator or Microsoft Authenticator.</li>
+        <li>Add an account and scan this picture.</li>
+        <li>Type the 6-digit code that the app shows.</li>
+      </ol>
+      <div class="qr" role="img" aria-label="Picture for the authenticator app">{{ qr|safe }}</div>
+      <p class="help">Cannot scan? Type this key into the app: <code>{{ secret }}</code></p>
+      {% else %}
+      <p class="sub">Open your authenticator app and type the 6-digit code for LogiTrack.</p>
+      {% endif %}
+      {% with messages = get_flashed_messages(with_categories=true) %}
+        {% if messages %}<div class="flashes" role="alert">{% for cat, msg in messages %}<div class="flash {{ cat }}">{{ msg }}</div>{% endfor %}</div>{% endif %}
+      {% endwith %}
+      <div class="field"><label for="code">6-digit code</label>
+        <input class="input" id="code" name="code" required maxlength="7" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 ]{6,7}" title="6 digits" autofocus></div>
+      <button class="btn btn-dark" type="submit">Sign in</button>
+      <p class="other"><a href="{{ url_for('auth.login') }}">Back</a></p>
+      {% if not qr %}<p class="help">Lost your phone? Ask another administrator to reset your second step.</p>{% endif %}
+    </form>
+{% endblock %}

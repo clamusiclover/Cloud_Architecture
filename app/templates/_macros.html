@@ -30,6 +30,18 @@
 <span class="pill {{ 'flat' if value == 0 else ('up' if good else 'down') }}">{{ '↑' if value > 0 else ('↓' if value < 0 else '•') }} {{ '%.1f'|format(value|abs) }}%</span>
 {%- endmacro %}
 
+{% macro counted(n, word) -%}
+{{ '{:,}'.format(n) }} {{ word }}{{ '' if n == 1 else 's' }}
+{%- endmacro %}
+
+{% macro pager(page, pages) -%}
+<nav class="pager" aria-label="Pages">
+  <span><b>{{ page }}</b> of {{ pages }}</span>
+  {% if page > 1 %}<a href="{{ url_with(page=page - 1) }}" aria-label="Previous page">‹</a>{% else %}<span class="disabled" aria-hidden="true">‹</span>{% endif %}
+  {% if page < pages %}<a href="{{ url_with(page=page + 1) }}" aria-label="Next page">›</a>{% else %}<span class="disabled" aria-hidden="true">›</span>{% endif %}
+</nav>
+{%- endmacro %}
+
 {% macro status_pill(st) -%}
 <span class="status st-{{ st }}">{{ STATUS_LABELS[st] }}</span>
 {%- endmacro %}

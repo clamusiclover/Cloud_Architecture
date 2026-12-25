@@ -31,6 +31,10 @@ CREATE TABLE users (
 	`role` VARCHAR(10) NOT NULL, 
 	created_at DATETIME NOT NULL, 
 	switched_off_at DATETIME, 
+	wrong_tries INTEGER NOT NULL DEFAULT '0', 
+	locked_until DATETIME, 
+	code_secret VARCHAR(32), 
+	code_step INTEGER, 
 	PRIMARY KEY (id), 
 	UNIQUE (username)
 ) ENGINE=InnoDB;

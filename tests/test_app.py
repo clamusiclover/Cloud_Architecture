@@ -158,7 +158,7 @@ def test_tc57_every_status_link_shows_as_many_shipments_as_its_number(client):
             client.post("/api/milestones", json={"shipment_ref": ref, "status": status, "depot": "DEP-A"})
 
     def listed(href):
-        return int(re.search(r"<b>(\d+)</b> shipments", client.get(href.replace("&amp;", "&")).text)[1])
+        return int(re.search(r'"count">(\d+) shipments?<', client.get(href.replace("&amp;", "&")).text)[1])
 
     home, page = client.get("/").text, client.get("/shipments").text
     legend = re.findall(r'<a href="([^"]+)">([^<]+)</a><b>(\d+)</b>', home)

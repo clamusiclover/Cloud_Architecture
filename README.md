@@ -44,9 +44,9 @@ Each running copy (your laptop, your codespace) has its **own** demo database, s
 | Import `/import` | Upload a depot CSV. Rows are validated; bad rows are rejected with a reason. On AWS the file goes through S3, Lambda and SQS, and the page shows the report when it is ready | **CSV import + validation** |
 | Retry queue `/retry` | On AWS the number of updates waiting in SQS and in the dead-letter queue, `retry_queue` table, worker replays with backoff, dead-letter after 5 attempts. Administrators also see the demo tools: the failure injection switch and the demo script | **Controlled retry/recovery test** |
 | Track my parcel `/track` | For customers, no sign-in. The parcel number and the customer name give the latest status in plain words and since when. It never shows a name, phone number, address, depot or history. A wrong number and a wrong name get the same answer | **R10, R29** |
-| Sign in `/login` | One account per person, with the operator, cs or admin role (see **Sign-in and roles**) | **R19** |
+| Sign in `/login` | One account per person, with the operator, cs or admin role. An administrator also types a code from an authenticator app (see **Sign-in and roles**) | **R19** |
 | Users `/users` | Add a staff account, change a role, set a new password, or switch an account off and on. Admin only. There is no public sign-up | **R19** |
-| Audit log `/audit` | Who created, changed or deleted what, with the values before and after. Admin only | **R8, R21** |
+| Audit log `/audit` | Who created, changed or deleted what, with the values before and after. Filter by shipment, person and days, and export to CSV. Admin only | **R8, R21** |
 | `/health` | Database check used by the ALB target group | HA demo |
 
 **Sign-in and roles** (stands in for Amazon Cognito, which the Learner Lab does not offer)
@@ -61,7 +61,9 @@ Each running copy (your laptop, your codespace) has its **own** demo database, s
 - Want a user of your own, or forgot a password? An administrator does it on the **Users** page. `flask --app run create-user <name> --role operator` does the same without signing in, for example when no administrator can.
 - A new role works at once. A new password signs the person out everywhere. Administrators cannot change their own role, and cannot switch off their own account, so there is always one left. Users cannot be deleted. When somebody leaves, choose **Switch off** on the Users page: they are signed out with their next click and cannot sign in, and the history keeps their name.
 - Passwords are stored as salted hashes. A session ends after 8 hours without use.
-- Limits of the prototype: no MFA and no lockout after wrong passwords, and the lab build runs on HTTP, so the password is not encrypted on the way. Use the demo password only here.
+- **Second step for administrators.** At the first sign-in the page shows a QR code. Scan it with an authenticator app, such as Google Authenticator or Microsoft Authenticator, and type the 6 digits. After that, every sign-in needs a new code. New phone? Another administrator chooses **Reset second step** on the Users page. If there is no other one, run `flask --app run reset-second-step <name>` on a server.
+- Five wrong passwords or codes in a row lock the account for 15 minutes. A new password from an administrator unlocks it at once. The disadvantage is that a stranger who knows a username can lock it on purpose.
+- On AWS the app has an HTTPS address, and its cookie is never sent over plain HTTP. Locally it runs on `http://localhost`. Use the demo password only here.
 
 **Audit log.** Each entry is saved in the same transaction as the change, so there is never one without the other. Updates that go through SQS or the retry queue keep the name of the person who sent them, and rows from a depot file are logged as `file:<name>`. The app refuses to edit or delete entries.
 
@@ -79,7 +81,7 @@ Each running copy (your laptop, your codespace) has its **own** demo database, s
 
 | Method | Path | Notes |
 | --- | --- | --- |
-| POST | `/api/login` | Body `{"username", "password"}`. Sets the session cookie, 401 if wrong or switched off |
+| POST | `/api/login` | Body `{"username", "password"}`, for an administrator also `"code"` from the authenticator app. Sets the session cookie, 401 if wrong, locked or switched off |
 | GET | `/api/shipments` | List shipments, at most 200. Same filters as the web page: `q`, `status`, `origin_depot`, `category`, `sort` |
 | GET | `/api/shipments/<ref>` | Latest status + history |
 | POST | `/api/shipments` | Create a shipment. Operator or admin |
@@ -96,12 +98,12 @@ pip install -r requirements.txt
 flask --app run seed                                  # demo users (shows their password) + 60 synthetic shipments
 flask --app run run --debug                           # http://127.0.0.1:5000
 pip install cfn-lint                                  # without it, the Lambda and template tests are skipped
-pytest -v                                             # functional tests (TC01–TC104)
+pytest -v                                             # functional tests (TC01–TC132)
 ```
 
 Try it:
 
-1. Sign in as `admin1` with the password that `seed` showed.
+1. Sign in as `admin1` with the password that `seed` showed, and scan the QR code with an authenticator app.
 2. Import `sample_data/depot_A_batch.csv` on the Import page. It has 28 rows: 21 are accepted and 7 are deliberately bad.
 3. Open a shipment and record a milestone, then open **Audit log**.
 4. On the Retry page:

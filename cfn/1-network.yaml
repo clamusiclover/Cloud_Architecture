@@ -158,10 +158,21 @@ Resources:
       GroupDescription: sg-alb - HTTP/HTTPS from the internet to the ALB
       VpcId: !Ref Vpc
       SecurityGroupIngress:
-        - { IpProtocol: tcp, FromPort: 80, ToPort: 80, CidrIp: 0.0.0.0/0, Description: HTTP }
-        - { IpProtocol: tcp, FromPort: 443, ToPort: 443, CidrIp: 0.0.0.0/0, Description: HTTPS }
+        - { IpProtocol: tcp, FromPort: 80, ToPort: 80, CidrIp: 0.0.0.0/0, Description: HTTP }   # only sends browsers to the HTTPS address
+        - { IpProtocol: tcp, FromPort: 8080, ToPort: 8080, SourceSecurityGroupId: !Ref LinkSecurityGroup, Description: App traffic from the HTTPS gateway }
       Tags:
         - { Key: Name, Value: sg-alb }
+        - { Key: Project, Value: CT141-S04 }
+        - { Key: Owner, Value: !Ref Owner }
+
+  LinkSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupName: !Sub "${ProjectName}-sg-link"
+      GroupDescription: sg-link - private connection from API Gateway to the ALB
+      VpcId: !Ref Vpc
+      Tags:
+        - { Key: Name, Value: sg-link }
         - { Key: Project, Value: CT141-S04 }
         - { Key: Owner, Value: !Ref Owner }
 
@@ -211,6 +222,9 @@ Outputs:
   AlbSecurityGroupId:
     Value: !Ref AlbSecurityGroup
     Export: { Name: !Sub "${ProjectName}-AlbSgId" }
+  LinkSecurityGroupId:
+    Value: !Ref LinkSecurityGroup
+    Export: { Name: !Sub "${ProjectName}-LinkSgId" }
   AppSecurityGroupId:
     Value: !Ref AppSecurityGroup
     Export: { Name: !Sub "${ProjectName}-AppSgId" }

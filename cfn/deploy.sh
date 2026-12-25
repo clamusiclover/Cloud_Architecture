@@ -46,6 +46,10 @@ deploy() {  # deploy <n> <file> <owner> [Key=Value ...]
     --parameter-overrides ProjectName="$PROJECT" "$@"
 }
 
+stack4() {  # stack4 <true|false>: may port 80 only redirect to the HTTPS address?
+  deploy 4 4-compute.yaml member1 EnableWaf="${ENABLE_WAF:-true}" WafRateLimit="${WAF_RATE_LIMIT:-2000}" HttpsOnly="$1"
+}
+
 output() {  # output <stack> <OutputKey>
   aws cloudformation describe-stacks --stack-name "$1" \
     --query "Stacks[0].Outputs[?OutputKey=='$2'].OutputValue" --output text
@@ -75,7 +79,26 @@ if want 4; then
   ZIP=$(mktemp -d)/logistics-tracker.zip
   git archive --format=zip -o "$ZIP" HEAD -- app scripts sample_data sql requirements.txt run.py
   aws s3 cp "$ZIP" "s3://$BUCKET/app/logistics-tracker.zip"
-  deploy 4 4-compute.yaml member1 EnableWaf="${ENABLE_WAF:-true}" WafRateLimit="${WAF_RATE_LIMIT:-2000}"
+  HTTPS_ONLY=$(aws cloudformation describe-stacks --stack-name "$PROJECT-4" \
+    --query "Stacks[0].Parameters[?ParameterKey=='HttpsOnly'].ParameterValue" --output text 2>/dev/null || true)
+  if [[ "$HTTPS_ONLY" == true ]]; then
+    stack4 true
+  else
+    # The app stays reachable over HTTP until its HTTPS address has answered
+    stack4 false
+    URL=$(output "$PROJECT-4" AppUrl)
+    echo; echo "=== Waiting until $URL answers (up to 15 minutes) ==="
+    for _ in {1..60}; do
+      if curl -fsS -m 10 -o /dev/null "$URL/health" 2>/dev/null; then HTTPS_ONLY=true; break; fi
+      sleep 15
+    done
+    if [[ "$HTTPS_ONLY" == true ]]; then
+      echo "It answers. From now on the HTTP address only redirects to it."
+      stack4 true
+    else
+      echo "WARNING: no answer over HTTPS. The app still works at $(output "$PROJECT-4" HttpUrl), without encryption."
+    fi
+  fi
 fi
 
 want 5 && deploy 5 5-monitoring.yaml member3 EnableBackup="${ENABLE_BACKUP:-true}"
@@ -95,7 +118,8 @@ if want 4 || want 5; then
   echo "App URL (allow ~5 min for first boot): $(output "$PROJECT-4" AppUrl 2>/dev/null || true)"
 fi
 if want 4; then
-  echo "Sign in as operator1, cs1 or admin1. To see the password:"
+  echo "Sign in as operator1, cs1 or admin1. An administrator also needs an authenticator app on the phone."
+  echo "To see the first password:"
   echo "  aws secretsmanager get-secret-value --region us-east-1 --query SecretString --output text --secret-id $(output "$PROJECT-2" AppLoginSecretArn)"
 fi
 want 5 && echo "Dashboard: $(output "$PROJECT-5" DashboardUrl)"

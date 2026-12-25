@@ -10,13 +10,14 @@ DEMO_PASSWORD="CHANGE_ME"                   # first password of operator1, cs1 a
 # Signs the login cookies. Derived from DATABASE_URL so that every instance behind the ALB has the same key.
 SECRET_KEY="$(printf 'logitrack-session:%s' "$DATABASE_URL" | sha256sum | cut -d' ' -f1)"
 
-dnf install -y python3 python3-pip unzip cronie
+dnf upgrade -y --security --releasever=latest || true
+dnf install -y python3.13 unzip cronie
 systemctl enable --now crond
 
 mkdir -p /opt/logitrack && cd /opt/logitrack
 aws s3 cp "s3://${APP_BUCKET}/app/logistics-tracker.zip" app.zip
 unzip -o app.zip && rm app.zip
-python3 -m venv .venv
+python3.13 -m venv .venv
 .venv/bin/pip install -r requirements.txt
 # Amazon's certificates for RDS, so the app only talks to the real database, over TLS
 curl -fsS --retry 5 -o rds-ca.pem https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem
@@ -36,7 +37,7 @@ After=network-online.target
 
 [Service]
 WorkingDirectory=/opt/logitrack
-ExecStart=/opt/logitrack/.venv/bin/gunicorn -w 2 --timeout 120 -b 0.0.0.0:80 --access-logfile /var/log/logitrack-access.log --error-logfile /var/log/logitrack-error.log run:app
+ExecStart=/opt/logitrack/.venv/bin/gunicorn -w 2 --threads 4 --keep-alive 130 --timeout 120 -b 0.0.0.0:80 --access-logfile /var/log/logitrack-access.log --error-logfile /var/log/logitrack-error.log run:app
 Restart=always
 
 [Install]

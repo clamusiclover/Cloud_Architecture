@@ -15,7 +15,8 @@
       <div class="card-head"><h2>Upload CSV</h2></div>
       <div class="dropzone">
         {{ icon('upload') }}
-        <input type="file" name="file" accept=".csv,text/csv" required>
+        <label for="file"><b>Depot file (CSV)</b></label>
+        <input type="file" id="file" name="file" accept=".csv,text/csv" required>
         <span class="help">UTF-8 CSV, max 2 MB. Synthetic data only.</span>
       </div>
       <div class="form-actions" style="align-items:end">
@@ -45,7 +46,7 @@
       <table class="table">
         <thead><tr><th style="width:70px">Row</th><th>Reason</th><th>Raw data</th></tr></thead>
         <tbody>{% for r in rejected %}
-          <tr><td data-label="Row">{{ r.row_number }}</td><td data-label="Reason"><span class="status st-ARRIVED">{{ r.reason }}</span></td><td data-label="Raw data" class="mono">{{ r.raw }}</td></tr>
+          <tr><td data-label="Row">{{ r.row_number }}</td><td data-label="Reason"><span class="status state-FAILED">{{ r.reason }}</span></td><td data-label="Raw data" class="mono">{{ r.raw }}</td></tr>
         {% endfor %}</tbody>
       </table>
       {% else %}<p class="sub">No rejected rows in this batch.</p>{% endif %}
@@ -65,7 +66,7 @@
       <div class="card-head"><h2>Recent batches</h2></div>
       {% for b in batches %}
         <a href="{{ url_for('views.import_page', batch=b.id) }}" style="display:flex;justify-content:space-between;padding:10px 0;border-bottom:1px solid var(--line)">
-          <span style="min-width:0;overflow-wrap:anywhere"><b>{{ b.filename }}</b><br><span class="help">{{ b.depot }} · {{ b.uploaded_at|local('%d %b, %H:%M') }}</span></span>
+          <span style="min-width:0;overflow-wrap:anywhere"><b>{{ b.filename }}</b><br><span class="help">{{ b.depot }} · {{ b.uploaded_at|local }}</span></span>
           <span style="flex:none"><span class="pill up">{{ b.accepted }} ok</span> {% if b.rejected %}<span class="pill down">{{ b.rejected }} bad</span>{% endif %}</span>
         </a>
       {% else %}<p class="sub">No batches yet.</p>{% endfor %}

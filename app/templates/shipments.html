@@ -1,17 +1,7 @@
 {% extends "base.html" %}
-{% from "_macros.html" import icon, delta, status_pill with context %}
+{% from "_macros.html" import icon, counted, delta, pager, status_pill with context %}
 {% block title %}Shipments{% endblock %}
 {% set filter_labels = {"status": "Status", "category": "Category", "origin_depot": "Depot", "q": "Search"} %}
-{% macro url_without(key) -%}
-{%- set params = {} -%}
-{%- for k, v in args.items() if k != key and k != 'page' -%}{%- set _ = params.update({k: v}) -%}{%- endfor -%}
-{{ url_for('views.shipments', **params) }}
-{%- endmacro %}
-{% macro page_url(p) -%}
-{%- set params = {} -%}
-{%- for k, v in args.items() if k != 'page' -%}{%- set _ = params.update({k: v}) -%}{%- endfor -%}
-{{ url_for('views.shipments', page=p, **params) }}
-{%- endmacro %}
 {% block content %}
 <div class="page-head"><h1>Shipment list</h1></div>
 
@@ -26,20 +16,20 @@
 </section>
 
 <form class="toolbar" method="get">
-  <label class="search" style="width:260px">{{ icon('search') }}<input name="q" placeholder="Search" value="{{ args.get('q', '') }}"></label>
+  <label class="search" style="width:310px">{{ icon('search') }}<input name="q" aria-label="Search shipments" placeholder="Number, name, phone or destination" value="{{ args.get('q', '') }}"></label>
   {% if args.get('status') %}<input type="hidden" name="status" value="{{ args['status'] }}">{% endif %}
-  <span class="count"><b>{{ total }}</b> shipments</span>
+  <span class="count">{{ counted(total, "shipment") }}</span>
   <div class="right">
-    <select class="select" name="category" onchange="this.form.submit()">
+    <select class="select" name="category" aria-label="Category" onchange="this.form.submit()">
       <option value="">All categories</option>
       {% for c in CATEGORIES %}<option {{ 'selected' if args.get('category') == c }}>{{ c }}</option>{% endfor %}
     </select>
-    <select class="select" name="origin_depot" onchange="this.form.submit()">
+    <select class="select" name="origin_depot" aria-label="Depot" onchange="this.form.submit()">
       <option value="">All depots</option>
       {% for d in DEPOTS %}<option {{ 'selected' if args.get('origin_depot') == d }}>{{ d }}</option>{% endfor %}
     </select>
-    <a class="link-btn" href="{{ url_for('views.export_csv', **args) }}">{{ icon('export') }} Export</a>
-    <select class="select" name="sort" onchange="this.form.submit()" title="Sort">
+    <a class="link-btn" href="{{ url_with(url_for('views.export_csv')) }}">{{ icon('export') }} Export</a>
+    <select class="select" name="sort" aria-label="Sort" onchange="this.form.submit()">
       {% for v, l in [('updated', 'Sort: last update'), ('ref', 'Sort: shipment no.'), ('customer', 'Sort: customer'), ('weight', 'Sort: weight')] %}
       <option value="{{ v }}" {{ 'selected' if args.get('sort', 'updated') == v }}>{{ l }}</option>{% endfor %}
     </select>
@@ -50,32 +40,26 @@
 <div class="filters">
   <span class="filter-ico">{{ icon('filter') }}</span>
   {% for k, v in active_filters %}
-    <span class="chip">{{ filter_labels[k] }}: {{ STATUS_LABELS.get(v, v|replace('_', ' ')|capitalize) if k == 'status' else v }}<a href="{{ url_without(k) }}" title="Remove">✕</a></span>
+    <span class="chip">{{ filter_labels[k] }}: {{ STATUS_LABELS.get(v, v|replace('_', ' ')|capitalize) if k == 'status' else v }}<a href="{{ url_with(**{k: None}) }}" title="Remove" aria-label="Remove the filter {{ filter_labels[k] }}">✕</a></span>
   {% endfor %}
   {% if active_filters %}<a class="clear" href="{{ url_for('views.shipments') }}">Clear all ({{ active_filters|length }})</a>
   {% else %}<span class="clear">No filters</span>{% endif %}
-  <div class="pager">
-    <span><b>{{ page }}</b> of {{ pages }}</span>
-    {% if page > 1 %}<a href="{{ page_url(page - 1) }}">‹</a>{% else %}<span class="disabled">‹</span>{% endif %}
-    {% if page < pages %}<a href="{{ page_url(page + 1) }}">›</a>{% else %}<span class="disabled">›</span>{% endif %}
-  </div>
+  {{ pager(page, pages) }}
 </div>
 
 <table class="table">
   <thead><tr>
-    <th style="width:38px"><input type="checkbox" aria-label="Select all"></th>
     <th>Shipment no.</th><th>Customer</th><th>Category</th><th>Weight</th><th>Route</th><th>Last update (Malaysia)</th><th>Status</th><th style="width:48px"></th>
   </tr></thead>
   <tbody>
   {% for s in items %}
     <tr>
-      <td class="tick"><input type="checkbox" aria-label="Select {{ s.shipment_ref }}"></td>
       <td data-label="Shipment no."><a class="strong" href="{{ url_for('views.shipment_detail', ref=s.shipment_ref) }}">{{ s.shipment_ref }}</a></td>
       <td data-label="Customer"><div class="strong">{{ s.customer_name }}</div><div class="muted">{{ s.customer_phone or '—' }}</div></td>
       <td data-label="Category">{{ s.category }}</td>
       <td data-label="Weight">{{ '%.2f'|format(s.weight_kg) }} kg</td>
       <td data-label="Route"><div>{{ s.origin_depot }}</div><div class="muted">→ {{ s.destination }}</div></td>
-      <td data-label="Last update">{{ s.updated_at|local('%d.%m.%Y') }}<div class="muted">{{ s.updated_at|local('%H:%M') }}</div></td>
+      <td data-label="Last update">{{ s.updated_at|local('%d %b %Y') }}<div class="muted">{{ s.updated_at|local('%H:%M') }}</div></td>
       <td data-label="Status">{{ status_pill(s.current_status) }}</td>
       <td class="row-menu">
         <details class="menu"><summary aria-label="Actions">···</summary>
@@ -91,7 +75,7 @@
       </td>
     </tr>
   {% else %}
-    <tr><td colspan="9" class="empty">No shipments match these filters.</td></tr>
+    <tr><td colspan="8" class="empty">No shipments match these filters.</td></tr>
   {% endfor %}
   </tbody>
 </table>

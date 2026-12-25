@@ -6,24 +6,25 @@ Figure: `docs/A3/diagrams/fig_a3_learner_lab.png` (editable source: `fig_a3_lear
 
 ## 1. Workload table
 
-Status key: **In cfn** = in the CloudFormation templates (`cfn/0-kms.yaml` to `cfn/6-replica.yaml`), linted with cfn-lint but not yet deployed in the lab. **Stretch** = optional, deployed only with `STRETCH=true bash cfn/deploy.sh`.
+Status key: **In cfn** = in the CloudFormation templates (`cfn/0-kms.yaml` to `cfn/6-replica.yaml`), deployed in the lab since 24 December 2026. **Stretch** = optional, deployed only with `STRETCH=true bash cfn/deploy.sh`.
 
 ### Core build (us-east-1)
 
 | Component | Service / size | Qty | Region | ~$/hour | Owner | Status |
 | --- | --- | --- | --- | --- | --- | --- |
 | VPC, 2 public + 2 private subnets, IGW, route tables, sg-alb/sg-app/sg-db | VPC | 1 | us-east-1 | 0.0000 | M1 | In cfn (stack 1) |
-| Application Load Balancer, HTTP 80 | ALB, about 1 LCU at demo load | 1 | us-east-1 | 0.0305 | M1 | In cfn (stack 4) |
+| HTTPS address: HTTP API with a VPC link | API Gateway, about $1.00 per million requests. The price page lists no fee for the VPC link of an HTTP API | 1 | us-east-1 | <0.0010 | M1 | In cfn (stack 4) |
+| Application Load Balancer, HTTP 80 (redirect) and 8080 (gateway only) | ALB, about 1 LCU at demo load | 1 | us-east-1 | 0.0305 | M1 | In cfn (stack 4) |
 | Flask API + SQS worker | EC2 t3.micro, AL2023, ASG min 2 / max 3 | 2 (3 at peak) | us-east-1 | 0.0208 | M1 | In cfn (stack 4) |
 | EC2 root volumes | EBS gp2 8 GB each (set in the launch template), $0.10/GB-month | 2 | us-east-1 | 0.0022 | M1 | In cfn (stack 4) |
 | Public IPv4 addresses | 2 EC2 (auto-assigned) + 2 ALB nodes, $0.005 each | 4 | us-east-1 | 0.0200 | M1 | In cfn (stacks 1, 4) |
 | Database | RDS MySQL 8.4 db.t3.micro, single-AZ | 1 | us-east-1 | 0.0170 | M2 | In cfn (stack 2) |
-| Database storage | RDS gp2 20 GB; 1-day automated backup (free up to DB size) | 20 GB | us-east-1 | 0.0032 | M2 | In cfn (stack 2) |
+| Database storage | RDS gp2 20 GB; 35 days of automated backups (free up to the database size of 20 GB) | 20 GB | us-east-1 | 0.0032 | M2 | In cfn (stack 2) |
 | Import bucket (raw/ processed/ rejected/) and trail bucket | S3 Standard, versioned, a few MB | 2 | us-east-1 | <0.0010 | M3 | In cfn (stack 3) |
 | CSV validator | Lambda, per request | 1 | us-east-1 | (in S3 row) | M3 | In cfn (stack 3) |
 | status-updates queue + DLQ | SQS FIFO, maxReceiveCount 5 | 2 | us-east-1 | (in S3 row) | M3 | In cfn (stack 3) |
 | Email alerts | SNS topic + email subscription | 1 | us-east-1 | (in S3 row) | M3 | In cfn (stack 3) |
-| Dashboard, 9 alarms, 7-day log groups | CloudWatch | 1 + 9 | us-east-1 | 0.0056 | M3 | In cfn (stacks 3, 5) |
+| Dashboard, 9 alarms, 90-day log groups | CloudWatch | 1 + 9 | us-east-1 | 0.0056 | M3 | In cfn (stacks 3, 5) |
 | Audit trail | CloudTrail, management events to S3 only (first trail free) | 1 | us-east-1 | 0.0000 | M3 | In cfn (stack 3) |
 | Infrastructure as code | CloudFormation stacks 0–5 (+ stack 6 with STRETCH=true), deploy.sh / delete.sh | 6 (+1) | us-east-1 (+ us-west-2) | 0.0000 | M3 | In cfn |
 | **Core subtotal** | | | | **≈ 0.100** | | |
@@ -35,7 +36,7 @@ Status key: **In cfn** = in the CloudFormation templates (`cfn/0-kms.yaml` to `c
 | Web ACL on the ALB | AWS WAF, regional: 1 web ACL + 4 rules (rate limit, Common Rule Set, Known Bad Inputs, tracking page limit) = $9/month | 1 | us-east-1 | 0.0123 | M1 | In cfn (stack 4) |
 | Customer-managed key for S3, RDS, SQS | KMS CMK, $1/month | 1 | us-east-1 | 0.0014 | M1 | In cfn (stack 0, kept between sessions) |
 | DB master password, read by EC2 through LabRole | Secrets Manager, $0.40/month | 1 | us-east-1 | 0.0006 | M2 | In cfn (stack 2, read in stack 4) |
-| Daily RDS backup plan + vault | AWS Backup, about 1 GB used, $0.095/GB-month | 1 | us-east-1 | 0.0005 | M3 | In cfn (stack 5) |
+| Daily RDS backup plan + vault | AWS Backup, about 1 GB used, $0.095/GB-month, 35 days | 1 | us-east-1 | 0.0005 | M3 | In cfn (stack 5) |
 | First password of the app's demo users | Secrets Manager, $0.40/month | 1 | us-east-1 | 0.0005 | M2 | In cfn (stack 2, read in stack 4) |
 | **NEW subtotal** | | | | **≈ 0.015** | | |
 
@@ -135,7 +136,7 @@ Do this as one task, owned by M3 with M1:
 
 1. **AWS Backup needs an IAM role.**
    - LabRole may not trust `backup.amazonaws.com`, and the lab can't create roles.
-   - Fallback: the RDS automated backups already on in stack 2 (`BackupRetentionPeriod: 1`), plus a manual snapshot as evidence.
+   - Fallback: the RDS automated backups already on in stack 2 (`BackupRetentionPeriod: 35`), plus a manual snapshot as evidence.
 2. **WAF, KMS key creation, Secrets Manager and cross-Region read replicas.**
    - None of these are on the brief's list of allowed services. Get the lecturer's confirmation in writing, as for the other ★ services.
 3. **LabRole permissions for the EC2 instances.** They must be allowed `secretsmanager:GetSecretValue` and `kms:Decrypt`; check this before switching the app over.
@@ -151,8 +152,8 @@ Do this as one task, owned by M3 with M1:
 | `2-data.yaml` | The `DBPassword` parameter is gone. Secrets Manager generates a 24-character password (letters and digits, because it goes into a connection URL), encrypted with the key. RDS reads it through a dynamic reference, and the secret is attached to the instance so it also holds host, port and DB name. RDS storage is encrypted with the key. |
 | `3-events.yaml` | The import bucket uses SSE-KMS with an S3 Bucket Key (fewer KMS calls). Both FIFO queues use SSE-KMS. The CloudTrail bucket stays on SSE-S3: using the key there would need a CloudTrail statement in the key policy, for no demo value. |
 | `4-compute.yaml` | The boot script reads the secret through LabRole with shell tracing off, writes it only to `.env` (mode 600), and then unsets the variables. Before this, the password sat in plain text in the launch template user data, where anyone allowed to read instance attributes could see it. Also adds the WAF web ACL (rate limit per IP, default 2,000 per 5 minutes; Common Rule Set with the 8 KB body rule set to count; Known Bad Inputs), attached to the ALB. `EnableWaf` / `WafRateLimit` parameters. The database connection uses TLS with Amazon's certificates, and the root disks are encrypted. |
-| `5-monitoring.yaml` | Backup vault encrypted with the key, a daily 03:00 UTC plan with 1-day retention, and a selection for the RDS instance using LabRole. `EnableBackup` parameter. The alarms follow Table 20 in A2, and the dashboard shows the API response time and the free database storage. |
+| `5-monitoring.yaml` | Backup vault encrypted with the key, a daily 03:00 UTC plan with 35-day retention, and a selection for the RDS instance using LabRole. `EnableBackup` parameter. The alarms follow Table 20 in A2, and the dashboard shows the API response time and the free database storage. |
 | `6-replica.yaml` (new, stretch) | Deployed in us-west-2: DR VPC 10.1.0.0/16 with private subnets 10.1.11.0/24 (2a) and 10.1.12.0/24 (2b), a DB subnet group, a security group with no inbound rules, and an encrypted db.t3.micro read replica of the us-east-1 primary. The dashboard in stack 5 gained a replica-lag widget for us-west-2, and stack 6 has an alarm above 300 seconds. |
 | `deploy.sh` / `delete.sh` | Stack 0 is deployed first, and there's no password prompt. `STRETCH=true` adds stack 0 and stack 6 in us-west-2. Deletion removes stack 6 first, empties the backup vault, force-deletes a leftover secret and keeps the key(s) unless `DELETE_KMS=true`. |
 
-**Network.** No change to the us-east-1 network: no new subnets, routes or security-group rules. WAF attaches to the existing ALB, and EC2 reaches Secrets Manager and KMS through the internet gateway, the same way it already reaches S3 and SQS. The only addition is the stretch DR VPC in us-west-2, which holds just the replica: private subnets only, no internet gateway, nothing connected to it. Replication runs inside RDS, so the two VPCs don't need to be connected.
+**Network.** No new subnets or routes in us-east-1. One new security group, `sg-link`, for the private connection from API Gateway. It is the only one that may use port 8080 of the ALB. WAF attaches to the existing ALB, and EC2 reaches Secrets Manager and KMS through the internet gateway, the same way it already reaches S3 and SQS. The only addition is the stretch DR VPC in us-west-2, which holds just the replica: private subnets only, no internet gateway, nothing connected to it. Replication runs inside RDS, so the two VPCs don't need to be connected.

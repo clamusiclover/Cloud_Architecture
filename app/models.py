@@ -5,6 +5,7 @@ from datetime import datetime, timedelta, timezone
 from flask_sqlalchemy import SQLAlchemy
 from sqlalchemy import event, inspect, text
 from sqlalchemy.exc import InterfaceError, OperationalError
+from sqlalchemy.schema import CreateColumn
 
 db = SQLAlchemy()
 
@@ -74,9 +75,11 @@ def one_server_at_a_time():
 
 def add_new_columns():
     """create_all() makes missing tables but never changes one that exists, like the users table on AWS."""
-    if "switched_off_at" not in {c["name"] for c in inspect(db.engine).get_columns("users")}:
-        with db.engine.begin() as conn:
-            conn.execute(text("ALTER TABLE users ADD COLUMN switched_off_at DATETIME"))
+    there = {c["name"] for c in inspect(db.engine).get_columns("users")}
+    for column in User.__table__.columns:
+        if column.name not in there:
+            with db.engine.begin() as conn:
+                conn.execute(text(f"ALTER TABLE users ADD COLUMN {CreateColumn(column).compile(db.engine)}"))
 
 
 def utcnow():
@@ -199,6 +202,14 @@ class User(db.Model):
     role = db.Column(db.String(10), nullable=False)  # operator | cs | admin
     created_at = db.Column(db.DateTime, nullable=False, default=utcnow)
     switched_off_at = db.Column(db.DateTime)         # empty = the person can sign in
+    wrong_tries = db.Column(db.Integer, nullable=False, default=0, server_default="0")   # in a row
+    locked_until = db.Column(db.DateTime)            # after too many wrong tries
+    code_secret = db.Column(db.String(32))           # shared with the authenticator app, only for administrators
+    code_step = db.Column(db.Integer)                # the 30-second step of the last code, so no code works twice
+
+    @property
+    def locked(self):
+        return bool(self.locked_until and self.locked_until > utcnow())
 
 
 class AuditLog(db.Model):

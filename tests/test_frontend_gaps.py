@@ -142,7 +142,7 @@ def test_tc42_updates_are_accepted_while_the_database_is_down(app, queued, outag
     assert poll(queued)["recorded"] == 2
     assert sorted(history()) == ["ARRIVED", "CREATED", "DISPATCHED"]
     assert AuditLog.query.filter_by(action="milestone").first().who == "operator9"
-    assert "waiting" not in c.get(f"/shipments/{REF}").get_data(as_text=True)
+    assert ", queued</h2>" not in c.get(f"/shipments/{REF}").get_data(as_text=True)
 
 
 def test_tc43_outage_gives_a_clear_page_and_no_extra_rights(app, queued, outage):  # noqa: F811

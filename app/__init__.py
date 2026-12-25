@@ -47,6 +47,7 @@ def create_app(test_config=None):
     db.init_app(app)
 
     from . import api, auth, cli, services, views
+    app.session_interface = auth.Sessions()
 
     def create_tables():
         """The app must also start during a database outage, to accept updates into the queue."""

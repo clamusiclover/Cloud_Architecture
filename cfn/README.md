@@ -5,11 +5,11 @@ The whole A3 build as CloudFormation stacks 0–5, plus an optional stretch stac
 | # | File | Owner | Creates | Needs |
 | --- | --- | --- | --- | --- |
 | 0 | [0-kms.yaml](0-kms.yaml) | Member 1 | **NEW:** customer-managed KMS key + alias `alias/logistics-poc-data` for S3, RDS, SQS, the DB secret and the backup vault. Kept between sessions | – |
-| 1 | [1-network.yaml](1-network.yaml) | Member 1 | VPC 10.0.0.0/16, 2 public + 2 private subnets (1a/1b), IGW, route tables, sg-alb / sg-app / sg-db | – |
-| 2 | [2-data.yaml](2-data.yaml) | Member 2 | DB subnet group, RDS MySQL 8.4 db.t3.micro, gp2 20 GB, single-AZ, database `logistics`, **encrypted with the KMS key**; **NEW:** Secrets Manager secret with a generated master password, and one with the first password of the app's demo users | 0, 1 |
+| 1 | [1-network.yaml](1-network.yaml) | Member 1 | VPC 10.0.0.0/16, 2 public + 2 private subnets (1a/1b), IGW, route tables, sg-alb / sg-link / sg-app / sg-db | – |
+| 2 | [2-data.yaml](2-data.yaml) | Member 2 | DB subnet group, RDS MySQL 8.4 db.t3.micro, gp2 20 GB, single-AZ, database `logistics`, **encrypted with the KMS key**, automated backups for 35 days; **NEW:** Secrets Manager secret with a generated master password, and one with the first password of the app's demo users | 0, 1 |
 | 3 | [3-events.yaml](3-events.yaml) | Member 3 | S3 import bucket (versioning, **SSE-KMS**), Lambda CSV validator ★, SQS FIFO queue + DLQ ★ (**SSE-KMS**), SNS email ★, 2 DLQ alarms, CloudTrail ★ | 0 |
-| 4 | [4-compute.yaml](4-compute.yaml) | Member 1 | Launch template (AL2023, t3.micro, gp2 8 GB root disk, LabInstanceProfile, encrypted, installs the app, **reads the DB password from Secrets Manager** and connects to the database over TLS), ALB ★ + target group (/health), ASG ★ min 2 / max 3, CPU 60%; **NEW:** WAF ★ web ACL on the ALB (rate limit per IP, AWS Common Rule Set, Known Bad Inputs) | 1, 2, 3 |
-| 5 | [5-monitoring.yaml](5-monitoring.yaml) | Member 3 | CloudWatch dashboard and 7 alarms (see **Alarms** below) → SNS; **NEW:** AWS Backup ★ plan (daily RDS backup, 1-day retention) into a KMS-encrypted vault | 0, 2, 3, 4 |
+| 4 | [4-compute.yaml](4-compute.yaml) | Member 1 | Launch template (AL2023, t3.micro, gp2 8 GB root disk, LabInstanceProfile, encrypted, installs the app, **reads the DB password from Secrets Manager** and connects to the database over TLS), ALB ★ + target group (/health), ASG ★ min 2 / max 3, CPU 60%; **NEW:** the HTTPS address (API Gateway with a private connection to the ALB, see **HTTPS** below) and a WAF ★ web ACL on the ALB (rate limit per visitor, AWS Common Rule Set, Known Bad Inputs) | 1, 2, 3 |
+| 5 | [5-monitoring.yaml](5-monitoring.yaml) | Member 3 | CloudWatch dashboard and 7 alarms (see **Alarms** below) → SNS; **NEW:** AWS Backup ★ plan (daily RDS backup, kept for 35 days) into a KMS-encrypted vault | 0, 2, 3, 4 |
 | 6 | [6-replica.yaml](6-replica.yaml) | Member 3 | **STRETCH, us-west-2:** DR VPC 10.1.0.0/16 (2 private subnets, no internet route), encrypted RDS db.t3.micro cross-Region read replica of the primary, and an alarm for its lag. Only with `STRETCH=true` | 0 (in us-west-2), 2 |
 
 Stacks share IDs through exports named `logistics-poc-*` (for example `logistics-poc-VpcId`) and read them with `!ImportValue`. ★ = needs lecturer confirmation (see TEAM_PLAN.md).
@@ -25,13 +25,13 @@ Stacks share IDs through exports named `logistics-poc-*` (for example `logistics
    It asks for an alert email, allows SSH from the IP of the terminal it runs in (in CloudShell, set `TEAM_IP_CIDR=<your own IP>/32` or use Session Manager), deploys stacks 0 → 5, and uploads the app (the last commit) to `s3://logistics-poc-imports-<account-id>/app/` before stack 4. There is no password prompt any more: Secrets Manager generates the RDS password in stack 2 and each EC2 instance reads it at boot through LabRole.
 
    **First deploy after this change:** run `bash cfn/delete.sh` first if an older stack 2 still exists. RDS encryption can only be set when the instance is created, and the fixed instance name stops CloudFormation from replacing it in place. The same goes for the MySQL 8.0 → 8.4 change: a stack created with 8.0 would need a major-version upgrade, so delete and redeploy instead. On 8.4 the master user signs in with `caching_sha2_password`; the app's PyMySQL handles that through the `cryptography` package already in `requirements.txt`. If db.t3.micro is refused for 8.4, check with `aws rds describe-orderable-db-instance-options --engine mysql --engine-version 8.4 --query "OrderableDBInstanceOptions[].DBInstanceClass"` and pick an allowed micro/small class.
-4. Confirm the SNS subscription email, then open the **App URL** it prints. The instances need about 5 minutes on first boot. Sign in as `operator1`, `cs1` or `admin1`; the script prints the command that shows their password (from Secrets Manager).
+4. Confirm the SNS subscription email, then open the **App URL** it prints. The instances need about 5 minutes on first boot. Sign in as `operator1`, `cs1` or `admin1`; the script prints the command that shows their password (from Secrets Manager). The first sign-in as `admin1` shows a QR code for an authenticator app.
 
    **If stacks 1–5 are still up from before the login was added**, run `bash cfn/delete.sh` first, so that the demo users are created with the password in Secrets Manager.
 
 **If a stack fails**, fix the cause or use a fallback from the end of this file, then run the script again. It deletes a stack whose first create failed before it tries again.
 
-**New code while the stacks are up:** commit and push it, `git pull` in CloudShell, then run `ONLY=4 bash cfn/deploy.sh && bash cfn/replace-servers.sh`. Without the second script, the running servers keep the old code. It replaces them one at a time. The Lab blocks `start-instance-refresh`, so do not use that.
+**New code while the stacks are up:** commit and push it, `git pull` in CloudShell, then run `ONLY=4 bash cfn/deploy.sh && bash cfn/replace-servers.sh`. Without the second script, the running servers keep the old code. It replaces them one at a time. If the network stack changed too, use `ONLY="1 4"`. The Lab blocks `start-instance-refresh`, so do not use that.
 
 **Stretch (optional):** `STRETCH=true bash cfn/deploy.sh` also deploys stack 0 and stack 6 in us-west-2: a KMS key there and the cross-Region read replica. It adds about 15 minutes and about $0.02/h. To show the DR idea before deleting it, promote the replica: `aws rds promote-read-replica --region us-west-2 --db-instance-identifier logistics-poc-db-replica`.
 
@@ -54,6 +54,34 @@ pip install cfn-lint
 cfn-lint cfn/*.yaml
 ```
 
+## HTTPS (R17)
+
+A2 puts CloudFront in front of the app. The Learner Lab does not offer it, and the ALB can only use HTTPS with a certificate for a domain that we would have to own. So stack 4 creates an HTTP API in API Gateway. It comes with an `https://…execute-api.us-east-1.amazonaws.com` address, a certificate from Amazon and TLS 1.2 or newer.
+
+- API Gateway sends every request to port 8080 of the ALB through a private connection (VPC link). The security group `sg-alb` lets nobody else use this port.
+- Port 80 of the ALB only redirects to the HTTPS address. `deploy.sh` switches this on after the HTTPS address has answered, up to 15 minutes after the first deployment. If it never answers, the script prints a warning and the app stays on HTTP.
+- API Gateway writes the visitor's address into the header `X-Client-IP`, and WAF counts by it. Without this, all visitors would share one limit.
+- Inside our private network, the way from API Gateway to the ALB and from there to the servers is plain HTTP. The way to the database uses TLS.
+- API Gateway allows 30 seconds and 10 MB for one request. AWS switches a VPC link off after 60 days without visitors. It works again a few minutes after the next one.
+- After a rebuild the address is a new one, so send your group the new link.
+
+## Testing the backups (R24, every 3 months)
+
+```bash
+bash cfn/restore-test.sh                        # the database as it was 10 minutes ago
+bash cfn/restore-test.sh 2026-12-25T08:30:00Z   # or at another time (UTC)
+```
+
+The script restores the database to that second in a temporary copy, compares every history row and audit entry with the live database, prints `PASSED` or the differences, and deletes the copy. It takes about 15 minutes and the live database is only read. Write the result into [docs/A3/test_evidence.md](../docs/A3/test_evidence.md).
+
+The database keeps its own daily backup for 35 days, also while the lab is closed. The AWS Backup plan is a second set. Its nightly job fails while the lab is closed, because it needs LabRole. `delete.sh` removes both sets.
+
+## Updates (R22)
+
+- The servers run Python 3.13 on Amazon Linux 2023. They install security updates when they start and every night at 03:00 Malaysian time. A new kernel is only used after a restart, so replace the servers once a month with `bash cfn/replace-servers.sh`.
+- RDS installs minor versions of MySQL 8.4 itself.
+- Check the Python packages with `pip install pip-audit && pip-audit -r requirements.txt` before each deployment.
+
 ## Learner Lab notes
 
 - RDS uses MySQL 8.4. Standard support for 8.0 on RDS ended on 31 July 2026, and AWS bills older versions extra per vCPU-hour.
@@ -67,7 +95,7 @@ cfn-lint cfn/*.yaml
 - gunicorn and the ALB wait up to 120 seconds. If S3 cannot be reached, the Import page saves the file directly. With 1,500 rows that is about 13,000 database calls, which can take longer than gunicorn's normal 30 seconds.
 - `SECRET_KEY` signs the login cookies and must be the same on every instance, because the ALB sends one user's requests to any of them. The boot script derives it from the shared DB password, so nothing extra has to be stored.
 - The ALB has an AWS WAF web ACL. The Common Rule Set's 8 KB body-size rule is set to *count*, because the Import page accepts CSV uploads up to 2 MB. Health checks don't pass through WAF.
-- The customer tracking page `/track` needs no sign-in, so WAF gives it its own limit: one address can send 100 requests to it in 5 minutes, then gets 403 for a while. This stops somebody from trying many numbers or names. The other pages keep the normal limit.
+- The customer tracking page `/track` needs no sign-in, so WAF gives it its own limit: one address can send 100 requests to it in 5 minutes, then gets the answer 429 and the text "Too many tries" for a while. This stops somebody from trying many numbers or names. The other pages keep the normal limit.
 - AWS Backup assumes `LabRole`. If backup jobs fail with an IAM or "role cannot be assumed" error, the Lab doesn't let Backup use LabRole: redeploy with `ENABLE_BACKUP=false` and rely on the RDS automated backups plus a manual snapshot.
 
 ## Changes to shared decisions (flagged for the group)
@@ -167,9 +195,9 @@ from sqlalchemy import text
 with app.app_context():
     print(db.session.execute(text(\"SHOW SESSION STATUS LIKE 'Ssl_version'\")).fetchone())"
 
-# WAF: redeploy stack 4 with a low limit, run the burst, watch 403s and the blocked count in the WAF console
+# WAF: redeploy stack 4 with a low limit, run the burst, watch the 429 answers and the blocked count in the WAF console
 WAF_RATE_LIMIT=100 ONLY=4 bash cfn/deploy.sh
-python scripts/depot_simulator.py burst --url http://<alb-dns-name> --count 250
+python scripts/depot_simulator.py burst --url https://<app-url> --count 250
 WAF_RATE_LIMIT=2000 ONLY=4 bash cfn/deploy.sh      # put the normal limit back
 
 # AWS Backup: the plan runs at 03:00 UTC, so start an on-demand job for the evidence
@@ -180,16 +208,13 @@ aws backup start-backup-job --backup-vault-name logistics-poc-vault \
 aws backup list-backup-jobs --by-backup-vault-name logistics-poc-vault
 ```
 
-## Still to do
-
-- **HTTPS** on the ALB needs a certificate, so the Lab build is HTTP only (sg-alb already allows 443).
-
 ## Fallbacks if a ★ service is not allowed
 
 | ★ Service | What to change |
 | --- | --- |
 | CloudTrail | `ENABLE_CLOUDTRAIL=false bash cfn/deploy.sh` |
 | AWS WAF | `ENABLE_WAF=false bash cfn/deploy.sh` |
+| API Gateway or its VPC link | Remove `HttpApi`, `VpcLink`, `HttpIntegration`, `HttpRoute` and `HttpStage` from stack 4, take `HttpUrl` as the address, and let WAF count by `IP` again |
 | AWS Backup (or LabRole can't be used by it) | `ENABLE_BACKUP=false bash cfn/deploy.sh`; show the RDS automated backup and a manual snapshot |
 | KMS key creation | Remove stack 0 and the `KmsKeyArn` imports; S3/SQS go back to SSE-S3 / SQS-managed keys, RDS to the default `aws/rds` key |
 | Secrets Manager | Put the old `DBPassword` NoEcho parameter back in stacks 2 and 4 (see git history) |

@@ -30,8 +30,8 @@
         <div><div class="k">Origin depot</div><div class="v">{{ s.origin_depot }}</div></div>
         <div><div class="k">Destination</div><div class="v">{{ s.destination }}</div></div>
         <div><div class="k">Weight</div><div class="v">{{ '%.2f'|format(s.weight_kg) }} kg</div></div>
-        <div><div class="k">Created</div><div class="v">{{ s.created_at|local('%d.%m.%Y %H:%M') }}</div></div>
-        <div><div class="k">Last update</div><div class="v">{{ s.updated_at|local('%d.%m.%Y %H:%M') }}</div></div>
+        <div><div class="k">Created</div><div class="v">{{ s.created_at|local }}</div></div>
+        <div><div class="k">Last update</div><div class="v">{{ s.updated_at|local }}</div></div>
         <div><div class="k">Milestones</div><div class="v">{{ s.milestones|length }}</div></div>
       </div>
     </div>
@@ -74,8 +74,10 @@
             {% for r in PROBLEM_REASONS %}<option>{{ r }}</option>{% endfor %}
           </select></div>
         <div class="field"><label for="depot">Depot</label>
-          <select class="input" id="depot" name="depot">
-            {% for d in DEPOTS %}<option {{ 'selected' if d == s.origin_depot }}>{{ d }}</option>{% endfor %}
+          {% set here = s.milestones[0].depot if s.milestones else s.origin_depot %}
+          <select class="input" id="depot" name="depot" required data-here="{{ here }}">
+            <option value="">Choose the depot</option>
+            {% for d in DEPOTS %}<option {{ 'selected' if d == here and s.next_statuses[0] != 'ARRIVED' }}>{{ d }}</option>{% endfor %}
           </select></div>
         <div class="field"><label for="event_time">Event time <span class="help">(Malaysian time, blank = now)</span></label>
           <input class="input" id="event_time" name="event_time" type="datetime-local" step="1"></div>
@@ -98,17 +100,21 @@
     </div>
     {% endif %}
 
+    {% if is_admin %}
     <div class="card">
       <div class="card-head"><h2>API</h2></div>
       <div class="codebox">GET /api/shipments/{{ s.shipment_ref }}</div>
     </div>
+    {% endif %}
   </div>
 </section>
 {% endblock %}
 {% block scripts %}{% if waiting|rejectattr('late')|list %}<script>setTimeout(() => location.reload(), 5000);</script>{% endif %}
 <script>
 // The reason is only asked for a problem. Without JavaScript it is always shown.
-const status = document.getElementById('status'), reason = document.getElementById('reason');
+const status = document.getElementById('status'), reason = document.getElementById('reason'), depot = document.getElementById('depot');
 function askReason() { const on = status.value === 'PROBLEM'; document.getElementById('reason-field').hidden = !on; reason.required = on; }
-if (status) { status.addEventListener('change', askReason); addEventListener('pageshow', askReason); askReason(); }
+// A parcel arrives at another depot than the last one, so that depot has to be chosen.
+function suggestDepot() { depot.value = status.value === 'ARRIVED' ? '' : depot.dataset.here; }
+if (status) { status.addEventListener('change', askReason); status.addEventListener('change', suggestDepot); addEventListener('pageshow', askReason); askReason(); }
 </script>{% endblock %}

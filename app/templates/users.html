@@ -16,10 +16,13 @@
     <tr>
       <td data-label="Username"><div class="strong">{{ u.username }}{% if u.id == user.id %} <span class="src">you</span>{% endif %}</div></td>
       <td data-label="Role">{{ ROLE_LABELS[u.role] }}</td>
-      <td data-label="Account">{% if u.switched_off_at %}<span class="status state-FAILED">Switched off</span><div class="muted">{{ u.switched_off_at|local('%d.%m.%Y %H:%M') }}</div>{% else %}<span class="status state-DONE">On</span>{% endif %}</td>
-      <td data-label="Created">{{ u.created_at|local('%d.%m.%Y') }}<div class="muted">{{ u.created_at|local('%H:%M') }}</div></td>
+      <td data-label="Account">{% if u.switched_off_at %}<span class="status state-FAILED">Switched off</span><div class="muted">{{ u.switched_off_at|local }}</div>{% elif u.locked %}<span class="status state-PENDING">Locked until {{ u.locked_until|local('%H:%M') }}</span><div class="muted">5 wrong tries. A new password unlocks it</div>{% else %}<span class="status state-DONE">On</span>{% endif %}
+        {% if u.role == 'admin' %}<div class="muted">{{ 'Second step is set up' if u.code_secret else 'Second step at the next sign-in' }}</div>{% endif %}</td>
+      <td data-label="Created">{{ u.created_at|local('%d %b %Y') }}<div class="muted">{{ u.created_at|local('%H:%M') }}</div></td>
       <td><div class="actions"><a class="link-btn" href="{{ url_for('views.user_edit', username=u.username) }}" aria-label="Edit {{ u.username }}">{{ icon('edit') }} Edit</a>
         <a class="link-btn" href="{{ url_for('views.audit_page', entity='user:' ~ u.username) }}" aria-label="Changes to {{ u.username }}">{{ icon('shield') }} Changes</a>
+        {% if u.code_secret %}<form method="post" action="{{ url_for('views.user_reset_step', username=u.username) }}" onsubmit="return confirm('Reset the second step of {{ u.username }}? Do this only for a lost or new phone. The next sign-in shows a new picture to scan.')">
+          <button class="link-btn" type="submit" aria-label="Reset the second step of {{ u.username }}">{{ icon('retry') }} Reset second step</button></form>{% endif %}
         {% if u.id != user.id %}<form method="post" action="{{ url_for('views.user_switch', username=u.username) }}"{% if not u.switched_off_at %} onsubmit="return confirm('Switch off {{ u.username }}? They are signed out and cannot sign in until you switch the account on again.')"{% endif %}>
           <input type="hidden" name="on" value="{{ '1' if u.switched_off_at else '0' }}">
           <button class="link-btn{{ ' danger' if not u.switched_off_at }}" type="submit" aria-label="Switch {{ 'on' if u.switched_off_at else 'off' }} {{ u.username }}">{{ icon('power') }} Switch {{ 'on' if u.switched_off_at else 'off' }}</button></form>{% endif %}</div></td>

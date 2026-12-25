@@ -4,5 +4,6 @@ PyMySQL==1.1.*
 cryptography>=42        # needed by PyMySQL for MySQL 8 auth
 python-dotenv==1.*
 gunicorn==23.*
+segno==1.6.*             # QR code for the authenticator app (second sign-in step)
 boto3>=1.34              # SQS worker on EC2 (credentials from LabRole)
-pytest==8.*
+pytest==9.*

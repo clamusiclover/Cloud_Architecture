@@ -131,7 +131,8 @@ def validate_shipment_fields(data):
     cfg = current_app.config
     clean = {}
     for field in ("customer_name", "customer_phone", "origin_depot", "destination", "category", "weight_kg"):
-        clean[field] = str(data.get(field) or "").strip() or None
+        value = data.get(field)
+        clean[field] = str("" if value is None else value).strip() or None      # a weight of 0 is not empty
         if clean[field] is None and field != "customer_phone":
             raise ValidationError(f"{field} is required")
     for field in ("customer_name", "customer_phone", "destination"):
