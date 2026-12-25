@@ -127,19 +127,21 @@ def test_tc111_a_lost_phone(app, client, login_as, boss, clock):
 
 
 # ---------------------------------------------------------------- guessing (R19)
-def test_tc112_five_wrong_passwords_lock_the_account_for_15_minutes(app, client):
+def test_tc112_five_wrong_passwords_lock_the_account_for_3_minutes(app, client):
     auth.save_user("op2", "operator", PASSWORD)
     auth.save_user("op3", "operator", PASSWORD)
     answers = {password_step(app, "op2", f"guess-{n}")[1].text for n in range(5)}
     answers.add(password_step(app, "nobody", "guess")[1].text.replace("nobody", "op2"))
+    left = User.query.filter_by(username="op2").one().locked_until - utcnow()
+    assert timedelta(seconds=150) < left <= timedelta(minutes=3)
     right = password_step(app, "op2")[1]
     assert right.status_code == 401 and answers == {right.text}         # a stranger cannot tell the answers apart
     assert app.test_client().post("/api/login", json={"username": "op2", "password": PASSWORD}).status_code == 401
     assert password_step(app, "op3")[1].status_code == 302
-    assert entries("user:op2")[-1].after_data == {"sign-in": "locked for 15 minutes"}
+    assert entries("user:op2")[-1].after_data == {"sign-in": "locked for 3 minutes"}
     assert "Locked until" in client.get("/users").text
 
-    User.query.filter_by(username="op2").one().locked_until = utcnow() - timedelta(seconds=1)      # 15 minutes later
+    User.query.filter_by(username="op2").one().locked_until = utcnow() - timedelta(seconds=1)      # 3 minutes later
     db.session.commit()
     assert password_step(app, "op2")[1].status_code == 302
 
@@ -157,11 +159,11 @@ def test_tc143_the_sign_in_page_shows_how_long_to_wait(app, client, clock):
         for n in range(4):
             assert "Too many wrong tries" not in sign_in(name).text
         pages[name] = sign_in(name).text.replace(name, "")
-        assert "Too many wrong tries" in pages[name] and ">15:00</p>" in pages[name] and "Wrong username" not in pages[name]
+        assert "Too many wrong tries" in pages[name] and ">3:00</p>" in pages[name] and "Wrong username" not in pages[name]
     assert pages["op2"] == pages["nobody"]                              # so nobody learns which accounts exist
     clock.seconds += 92
     r = sign_in(" OP2 ", PASSWORD)                                      # the right password is refused, with the time left
-    assert r.status_code == 401 and ">13:30</p>" in r.text
+    assert r.status_code == 401 and ">1:30</p>" in r.text
     assert "Too many wrong tries" not in sign_in("op3").text            # another name does not have to wait
 
     client.post("/users/op2/edit", data=user_form(role="operator", password="another-password"))
@@ -175,7 +177,7 @@ def test_tc143_after_the_wait_the_count_starts_again(app, clock):
     for n in range(5):
         r = c.post("/login", data={"username": "nobody", "password": "wrong-password"})
     assert "Too many wrong tries" in r.text
-    clock.seconds += 15 * 60 + 2
+    clock.seconds += 3 * 60 + 2
     for n in range(4):
         r = c.post("/login", data={"username": "nobody", "password": "wrong-password"})
         assert "Wrong username" in r.text and "Too many wrong tries" not in r.text
@@ -187,7 +189,7 @@ def test_tc144_five_wrong_codes_show_the_wait_too(app, boss, clock):
         assert "This code is not right" in c.post("/login/code", data={"code": "000000"}).text
     for code in ("000000", boss()):                                     # the right code is refused as well
         r = c.post("/login/code", data={"code": code})
-        assert r.status_code == 401 and re.search(r">1[45]:\d\d</p>", r.text) and "This code is not right" not in r.text
+        assert r.status_code == 401 and re.search(r">[23]:\d\d</p>", r.text) and "This code is not right" not in r.text
     r = c.post("/login", data={"username": "boss", "password": PASSWORD})
     assert r.status_code == 401 and "Too many wrong tries" in r.text
 

@@ -8,7 +8,7 @@ role may do follows Table 15 of the A2 report:
 * admin     the above, plus edit and delete shipments, manage users, failure injection and the audit log
 
 An administrator also needs a code from an authenticator app. Five wrong passwords or codes in a row lock
-the account for 15 minutes.
+the account for a few minutes (LOCK_MINUTES).
 """
 import hashlib
 import os
@@ -36,10 +36,12 @@ QUEUE_ONLY = {"views.milestone_add", "api.add_milestone"}
 ROLE_LABELS = {"operator": "Operator", "cs": "Customer service", "admin": "Administrator"}
 DEMO_USERS = {"operator1": "operator", "cs1": "cs", "admin1": "admin"}
 MIN_PASSWORD = 8
-MAX_TRIES, LOCK_TIME = 5, timedelta(minutes=15)
+MAX_TRIES, LOCK_MINUTES = 5, 3
+LOCK_TIME = timedelta(minutes=LOCK_MINUTES)
 CODE_TIME = 10 * 60         # seconds between the password and the code
-WRONG = "Wrong username or password. After 5 wrong tries you have to wait 15 minutes."
-WRONG_CODE = "This code is not right. Wait for the next one and try again. After 5 wrong tries you have to wait 15 minutes."
+WAIT_RULE = f"After {MAX_TRIES} wrong tries you have to wait {LOCK_MINUTES} minutes."
+WRONG = f"Wrong username or password. {WAIT_RULE}"
+WRONG_CODE = f"This code is not right. Wait for the next one and try again. {WAIT_RULE}"
 USERNAME_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,59}")
 # Checked when the username is unknown, so a wrong username takes as long as a wrong password.
 _DUMMY_HASH = generate_password_hash(secrets.token_hex(8))
@@ -134,7 +136,7 @@ def count_wrong_try(user):
     db.session.commit()
     if user.wrong_tries >= MAX_TRIES:
         user.wrong_tries, user.locked_until = 0, utcnow() + LOCK_TIME
-        services.write_audit("user", f"user:{user.username}", None, {"sign-in": "locked for 15 minutes"})
+        services.write_audit("user", f"user:{user.username}", None, {"sign-in": f"locked for {LOCK_MINUTES} minutes"})
         db.session.commit()
 
 
@@ -206,7 +208,7 @@ def login():
             wait = count_here(request.form.get("username")) if str(exc) == WRONG else 0
             if not wait:
                 flash(str(exc), "error")
-            return render_template("login.html", wait=wait), 401
+            return render_template("login.html", wait=wait, longest=LOCK_MINUTES * 60), 401
         if needs_code(user):
             session.clear()
             session["half"] = [user.id, password_mark(user), int(time.time())]
@@ -249,7 +251,8 @@ def login_code():
             else:
                 flash(str(exc), "error")
     qr = None if user.code_secret else second_step.qr_code(user.username, secret)
-    return render_template("login_code.html", qr=qr, secret=secret if qr else None, wait=wait), status
+    return render_template("login_code.html", qr=qr, secret=secret if qr else None, wait=wait,
+                           longest=LOCK_MINUTES * 60), status
 
 
 @bp.route("/logout", methods=["POST"])
