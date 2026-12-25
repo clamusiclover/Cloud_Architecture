@@ -72,7 +72,7 @@ Each running copy (your laptop, your codespace) has its **own** demo database, s
 - Every update has an idempotency key (`shipment_ref:status:event_time`). Replays and duplicate rows are stored once. Sending the current status again for the same depot (Save clicked twice) counts as a duplicate, not an error.
 - Everything people see or send is in Malaysian time (UTC+8): the pages, `event_time` in CSV files and the API. `+08:00` at the end is allowed, another time zone is refused. Only the database, the messages on the queue and the audit log's stored values use UTC.
 - Locally, milestone updates are written straight to the database. On AWS (`SQS_QUEUE_URL` set), the UI and API check the update, send it to the SQS FIFO queue and return 202; the SQS worker writes it a moment later (flow 4). Set `MILESTONES_VIA_SQS=off` to turn this off.
-- If the database is down, a signed-in operator can still record milestones. They are queued without checking the shipment and answered with 202, and the worker applies the rules once the database is back. Other pages say that the database is down (503). Signing in needs the database.
+- If the database is down, a signed-in operator can still record milestones. They are queued without checking the shipment and answered with 202, and the worker applies the rules once the database is back. Other pages say that the database is down (503). Signing in needs the database. When a try to connect has timed out after 3 seconds, that worker process does not try again for 10 seconds, so the next requests do not wait.
 - On AWS (`IMPORT_BUCKET` set), an uploaded file goes to `raw/` in S3 instead of straight into the database. If S3 cannot be reached, it is imported directly.
 
 **JSON API** (sign in first; the session cookie is used for the calls after it)
@@ -96,7 +96,7 @@ pip install -r requirements.txt
 flask --app run seed                                  # demo users (shows their password) + 60 synthetic shipments
 flask --app run run --debug                           # http://127.0.0.1:5000
 pip install cfn-lint                                  # without it, the Lambda and template tests are skipped
-pytest -v                                             # functional tests (TC01–TC102)
+pytest -v                                             # functional tests (TC01–TC104)
 ```
 
 Try it:
@@ -157,7 +157,7 @@ sample_data/    depot_A_batch.csv with deliberate bad rows, legacy/ (synthetic e
 sql/            schema.sql (MySQL 8.4 reference DDL)
 deploy/         user-data.sh for EC2 (manual build)
 cfn/            CloudFormation stacks 0-5, stretch stack 6 + deploy.sh / delete.sh (Learner Lab build)
-tests/          pytest functional tests TC01-TC102 (SQS flows use a fake queue)
+tests/          pytest functional tests TC01-TC104 (SQS flows use a fake queue)
 docs/           A1/, A2/ (final reports + figures), A3/ (lab notes, changes from A1/A2, test evidence, cost log),
                 diagrams/ (team draw.io masters), screenshots/, TEAM_PLAN.md, fact_check_A1_A2.md
 .devcontainer/  GitHub Codespaces setup

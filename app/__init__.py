@@ -8,7 +8,7 @@ from datetime import timedelta
 
 from flask import Flask, g, jsonify, render_template, request
 
-from .models import DB_DOWN, add_new_columns, db, one_server_at_a_time
+from .models import DB_DOWN, add_new_columns, db, one_server_at_a_time, rest_after_slow_failure
 
 
 def create_app(test_config=None):
@@ -41,7 +41,7 @@ def create_app(test_config=None):
         # Give up quickly when RDS is down, so the page can answer and the update can be queued.
         # READ COMMITTED: after waiting for a locked shipment, read what the other update has just saved.
         app.config["SQLALCHEMY_ENGINE_OPTIONS"] = {
-            "pool_pre_ping": True, "isolation_level": "READ COMMITTED", "connect_args": {"connect_timeout": 5, "read_timeout": 30, "write_timeout": 30}}
+            "pool_pre_ping": True, "isolation_level": "READ COMMITTED", "connect_args": {"connect_timeout": 3, "read_timeout": 30, "write_timeout": 30}}
 
     os.makedirs(app.instance_path, exist_ok=True)
     db.init_app(app)
@@ -85,6 +85,7 @@ def create_app(test_config=None):
     cli.register(app)
 
     with app.app_context():
+        rest_after_slow_failure(db.engine)
         create_tables()
 
     return app

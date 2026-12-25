@@ -9,7 +9,7 @@ import pytest
 from sqlalchemy import event
 from sqlalchemy.exc import OperationalError
 
-from app import auth, create_app, services, sqs_worker
+from app import auth, create_app, models, services, sqs_worker
 from app.models import AuditLog, ImportBatch, Milestone, RejectedRow, Shipment, db, utcnow
 from tests.test_app import SHIP, make
 from tests.test_sqs_worker import ROW, FakeSQS, msg, poll, queued  # noqa: F401 - queued is a fixture
@@ -303,3 +303,62 @@ def test_tc70_templates_follow_the_a2_security_and_alarm_tables():
         ("AWS/EC2", "CPUUtilization"): (above, 80), ("AWS/RDS", "CPUUtilization"): (above, 80),
         ("AWS/RDS", "FreeStorageSpace"): (below, 10 * 1024 ** 3), ("AWS/RDS", "ReplicaLag"): (above, 300),
         ("AWS/Lambda", "Errors"): (above, 0)}
+
+
+# ---------------------------------------------------------------- a slow database outage (L20, R15)
+@pytest.fixture()
+def stopped_database(app, monkeypatch):
+    """A database that takes `waits` seconds to fail, on a clock that only moves when the test says so."""
+    state = types.SimpleNamespace(now=100.0, waits=3, down=False, tries=0)
+    dialect, real = db.engine.dialect, db.engine.dialect.connect
+
+    def connect(*args, **options):
+        state.tries += 1
+        if not state.down:
+            return real(*args, **options)
+        state.now += state.waits
+        raise dialect.loaded_dbapi.OperationalError(2003, "timed out")
+
+    def stop():
+        state.down, state.tries = True, 0
+        db.session.remove()
+        db.engine.dispose()                                       # a stopped server closes its connections
+    state.stop = stop
+    monkeypatch.setattr(dialect, "connect", connect)
+    monkeypatch.setattr(models, "time", types.SimpleNamespace(monotonic=lambda: state.now))
+    return state
+
+
+def test_tc103_only_one_request_waits_for_a_stopped_database(app, queued, stopped_database):  # noqa: F811
+    operator, visitor = signed_in(app, "operator"), app.test_client()
+    update = {"shipment_ref": REF, "status": "DISPATCHED", "depot": "DEP-A"}
+    stopped_database.stop()
+
+    def everybody():
+        assert operator.post("/api/milestones", json=update).get_json() == {"result": "held"}
+        assert [visitor.get(url).status_code for url in ("/login", "/track", "/health")] == [503, 503, 503]
+        assert operator.get("/shipments").status_code == 503
+        assert not sqs_worker.database_up()
+    everybody()
+    everybody()
+    assert stopped_database.tries == 1 and len(queued.sent) == 2  # the updates did not wait and are not lost
+
+    stopped_database.now += 11
+    everybody()
+    assert stopped_database.tries == 2                            # asks again after the rest, once
+
+    stopped_database.down = False
+    stopped_database.now += 11
+    assert visitor.get("/login").status_code == 200 and operator.get("/shipments").status_code == 200
+    assert visitor.get("/health").status_code == 200 and sqs_worker.database_up()
+
+
+def test_tc104_a_quick_no_does_not_keep_the_pages_down(app, stopped_database):
+    """For example too many connections, or a database that is just starting: nobody waited, so ask again."""
+    visitor = app.test_client()
+    stopped_database.waits = 0.1
+    stopped_database.stop()
+    assert [visitor.get("/login").status_code for _ in range(2)] == [503, 503]
+    assert stopped_database.tries == 2
+    stopped_database.down = False
+    assert visitor.get("/login").status_code == 200

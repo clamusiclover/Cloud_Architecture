@@ -1,3 +1,4 @@
+import time
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 
@@ -27,6 +28,31 @@ TRANSITIONS = {
     "DELIVERED": set(),
     "PROBLEM": {"DISPATCHED", "ARRIVED", "PROBLEM"},   # found or sent again, or the reason changes
 }
+
+SLOW_SECONDS = 1    # a try to connect that fails after more than this has kept a request waiting
+REST_SECONDS = 10   # then do not try again for this long
+
+
+def rest_after_slow_failure(engine):
+    """A stopped database does not answer at all, so each try to connect waits until it times out. If every
+    request tries, a few requests keep all workers busy and even the sign-in page hangs. So after one
+    slow failure the next tries fail at once for some seconds. Then one request tries again."""
+    rest_until = 0.0
+
+    @event.listens_for(engine, "do_connect")
+    def connect(dialect, record, args, options):
+        nonlocal rest_until
+        started = time.monotonic()
+        if started < rest_until:
+            raise dialect.loaded_dbapi.OperationalError(2003, "not tried, the database did not answer just now")
+        try:
+            return dialect.connect(*args, **options)
+        except dialect.loaded_dbapi.Error:
+            failed = time.monotonic()
+            if failed - started > SLOW_SECONDS:   # a quick "no" costs nothing, so the next request may ask again
+                rest_until = failed + REST_SECONDS
+            raise
+
 
 LOCAL_OFFSET = timedelta(hours=8)  # Malaysian time. Only the database, the queue and the audit log hold UTC.
 

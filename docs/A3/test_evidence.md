@@ -1,6 +1,6 @@
 # A3 test cases and evidence
 
-**Status: 27 of 28 lab tests passed on 25 December 2026.** Still to run: L15. The graphs are in UTC, 8 hours behind. Times are Malaysian time. The screenshots still have to be added. Fill in "Actual", "Result" and "Screenshot" during the lab session. Name screenshots `A3_<member>_<topic>_<nn>.png`.
+**Status: 27 of 29 lab tests passed on 25 December 2026.** Still to run: L29, for the fix of the limit found in L20, and L15. The graphs are in UTC, 8 hours behind. Times are Malaysian time. The screenshots still have to be added. Fill in "Actual", "Result" and "Screenshot" during the lab session. Name screenshots `A3_<member>_<topic>_<nn>.png`.
 
 ## What the brief asks for
 
@@ -52,6 +52,7 @@ curl -b jar http://<alb-dns-name>/api/shipments/SHP-000500
 | L26 | R10, R20 | Send more than 100 requests to `/track` from one address within 5 minutes | WAF starts to answer 403 on `/track`, while the sign-in page keeps working. `/track` works again a few minutes later | 150 requests were sent in 29 seconds from 13:45:39, and all were answered, because WAF counts with a short delay. By 13:46:25 `/track` answered 403, also when written as `%74rack`. The sign-in page and the health check kept working. `/track` worked again at 13:51, about 6 minutes after the requests started. | Pass | |
 | L27 | R19 | As `admin1`, add a test user and sign in with it in another browser. Switch the account off, then on again | The test user is signed out with the next click and cannot sign in until the account is on again. Both changes are in the audit log | Test user `test1` (operator) was added at 13:49 and signed in with Chrome. `admin1` switched it off at 13:51:26 from another browser. The next click in Chrome led to the sign-in page, and the API answered 401. The next sign-in was refused. After the account was switched on at 13:53:52, the sign-in worked again. The audit log shows both changes with the name `admin1`. `test1` was switched off again after the test. | Pass | |
 | L28 | R1, R4 | Upload a file with `event_time` in Malaysian time. Then record a Problem with the reason Damaged on one of its parcels | The history shows the same times as the file. The parcel shows Problem with its reason, and the tracking page says that there is a problem without the reason | A 5-row file with Malaysian times was uploaded at 13:44. 3 rows were accepted, and the history showed 13:05 and 13:20, the same as the file. A row with a time in the future and a row with PROBLEM were refused with a reason. Then `SHP-030001` got Problem with the reason Damaged within 8 seconds, source `ui-sqs`. The tracking page showed the problem without the reason. | Pass | |
+| L29 | R15 | Stop the RDS instance. Open the sign-in page and `/track` and record milestones, about 2 requests a second for one minute. Then start RDS again | Every request gets an answer. Most take less than 1 second, and none much more than 3. The pages say that the database is down, and the milestones are accepted and appear after recovery. The pages work again within about 15 seconds after the database is back | | | |
 
 **Largest batch (L23).** Run this on a laptop, then upload the file as `operator1`. The file has exactly 1,500 valid rows for 938 shipments, and SHP-010937 is the last one.
 
@@ -84,7 +85,7 @@ Write two or three sentences after the lab session: what passed, what failed and
 
 ## Local tests (not lab evidence)
 
-Run with `pytest` on 25 December 2026 with a fake queue: **160 of 160 passed** on a local MySQL 8.0.23 server, and 157 of 160 on SQLite, which skips TC61, TC74 and TC85. The numbers go from TC01 to TC102, and some tests run several times with different values. TC01 to TC23 also passed on MySQL 8.4.3 on 20 December. This does not replace the lab tests on RDS.
+Run with `pytest` on 25 December 2026 with a fake queue: **162 of 162 passed** on a local MySQL 8.0.23 server, and 159 of 162 on SQLite, which skips TC61, TC74 and TC85. The numbers go from TC01 to TC104, and some tests run several times with different values. TC01 to TC23 also passed on MySQL 8.4.3 on 20 December. This does not replace the lab tests on RDS.
 
 To run them on MySQL, set `TEST_DATABASE_URL` to an **empty test database**. The tests delete every table in it.
 
@@ -138,7 +139,17 @@ To run them on MySQL, set `TEST_DATABASE_URL` to an **empty test database**. The
 | TC98 | Only administrators see the demo tools |
 | TC99 to TC101 | Tracking page: the right number and name show the latest status and nothing private, every wrong entry gets the same answer, and "please try again" during a database outage |
 | TC102 | WAF has its own limit for the tracking page |
+| TC103 | Only one request waits for a stopped database. The others get an answer at once, updates go to the queue, and everything works again after the outage |
+| TC104 | A quick refusal, such as too many connections, does not keep the pages down |
 
 The loads of L23 and L24 were also tried on a laptop with MySQL 8.0.23, the real Lambda and worker code, and stand-ins for S3 and SQS. All 1,500 rows were saved in 30 seconds. A one-minute burst sent 501 updates a minute, and all 500 were saved within 3 seconds of the last request. The full 15 minutes were not run, and AWS will give different times. After the last code changes the one-minute burst was run again: 501 updates a minute, 500 of 500 saved 3 seconds after the last request.
+
+The slow outage from L20 was repeated on the same laptop, with 4 workers like the 2 servers on AWS, a database that does not answer, and 2 requests a second plus the health checks. The database was off for 30 to 35 seconds.
+
+| | Requests while it was off | No answer within 10 seconds | Half of them took at most | Slowest | Milestones accepted |
+| --- | --- | --- | --- | --- | --- |
+| Before the fix | 78 | 52 | 10 s | 14 s | 13 of 34 in time |
+| After the fix | 68 | 0 | 0.02 s | 3 s | 28 of 28 |
+| After the fix, 8 requests a second | 248 | 0 | 0.02 s | 3 s | 120 of 120 |
 
 On a local MySQL server, stopping the database for real gave the same result as TC42: three updates were accepted while it was stopped and saved after it came back. 80 of 80 shipments created by up to 6 people at once were saved.
