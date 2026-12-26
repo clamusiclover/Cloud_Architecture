@@ -31,6 +31,8 @@ Stacks share IDs through exports named `logistics-poc-*` (for example `logistics
 
 **If a stack fails**, fix the cause or use a fallback from the end of this file, then run the script again. It deletes a stack whose first create failed before it tries again.
 
+**After every lab start:** run `bash cfn/start-servers.sh` in CloudShell. The app opens a few minutes later. Without it, you may wait up to 40 minutes, because Auto Scaling tries to start the servers only every 32 minutes after many failed tries. The link stays the same.
+
 **New code while the stacks are up:** commit and push it, `git pull` in CloudShell, then run `ONLY=4 bash cfn/deploy.sh && bash cfn/replace-servers.sh`. Without the second script, the running servers keep the old code. It replaces them one at a time. If the network or the ALB changed too, use `ONLY="1 4 5"`, because stack 5 reads the name of the ALB. The Lab blocks `start-instance-refresh`, so do not use that.
 
 **Stretch (optional):** `STRETCH=true bash cfn/deploy.sh` also deploys stack 0 and stack 6 in us-west-2: a KMS key there and the cross-Region read replica. It adds about 15 minutes and about $0.02/h. To show the DR idea before deleting it, promote the replica: `aws rds promote-read-replica --region us-west-2 --db-instance-identifier logistics-poc-db-replica`.

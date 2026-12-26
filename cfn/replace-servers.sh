@@ -26,11 +26,8 @@ wait_healthy() {  # $1 = server that is leaving, $2 = most minutes to wait
 TARGETS=$(group 'TargetGroupARNs[0]') && OLD=$(group 'Instances[].InstanceId') && WANT=$(group DesiredCapacity) \
   || { echo "Cannot read $GROUP. Is the lab started and stack 4 deployed?"; exit 1; }
 if [ -z "$OLD" ]; then
-  # The lab cannot start servers while it is closed. Auto Scaling tries again about every 32 minutes.
-  echo "No servers are running yet. Waiting for Auto Scaling to start $WANT with the new code. This can take 40 minutes."
-  wait_healthy none 45
-  echo "ALL STARTED"
-  exit 0
+  echo "No servers are running yet, so there is nothing to replace. Starting them with the new code."
+  exec bash "$(dirname "$0")/start-servers.sh"
 fi
 echo "Old servers: $OLD"
 for ID in $OLD; do
